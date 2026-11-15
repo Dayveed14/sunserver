@@ -22,6 +22,7 @@ export const toProduct = (r) => ({
   vendorArea: r.vendor_area ?? null,
   imageId: r.image_id == null ? null : Number(r.image_id),
   imageUrl: r.image_id == null ? null : `/api/images/${r.image_id}`,
+  gallery: [], // extra pictures; filled in by withGallery() where a page needs them
   category: r.category,
   name: r.name,
   brand: r.brand,
@@ -36,6 +37,24 @@ export const toProduct = (r) => ({
   includesController: r.includes_controller == null ? true : Boolean(r.includes_controller),
   createdAt: r.created_at,
 });
+
+// The extra pictures, in the vendor's order. One query for a whole list, only where a screen shows them.
+const withGallery = async (products) => {
+  const list = products.filter(Boolean);
+  if (list.length === 0) return products;
+  const rows = await query(
+    `SELECT product_id, image_id FROM product_gallery WHERE product_id IN (${list.map(() => '?').join(',')}) ORDER BY product_id, position, image_id`,
+    list.map((p) => p.id)
+  );
+  const byProduct = new Map();
+  for (const r of rows) {
+    const arr = byProduct.get(Number(r.product_id)) ?? [];
+    arr.push({ id: Number(r.image_id), url: `/api/images/${r.image_id}` });
+    byProduct.set(Number(r.product_id), arr);
+  }
+  for (const p of list) p.gallery = byProduct.get(p.id) ?? [];
+  return products;
+};
 
 // Customers never see rejected vendors; if approval is required they only see verified ones.
 // A vendor whose monthly subscription has run out (past the grace period) is hidden too.
@@ -53,12 +72,12 @@ export const productsModel = {
       `${SELECT} WHERE p.vendor_id = ? AND p.status <> 'archived' ORDER BY p.category, p.rating, p.id`,
       [vendorId]
     );
-    return rows.map(toProduct);
+    return withGallery(rows.map(toProduct));
   },
 
   async findOwned(id, vendorId) {
     const rows = await query(`${SELECT} WHERE p.id = ? AND p.vendor_id = ? AND p.status <> 'archived' LIMIT 1`, [id, vendorId]);
-    return rows[0] ? toProduct(rows[0]) : null;
+    return rows[0] ? (await withGallery([toProduct(rows[0])]))[0] : null;
   },
 
   async findManyByIds(ids) {
@@ -91,7 +110,7 @@ export const productsModel = {
   // ---- Admin: works on any vendor's product ----
   async findAny(id) {
     const rows = await query(`${SELECT} WHERE p.id = ? AND p.status <> 'archived' LIMIT 1`, [id]);
-    return rows[0] ? toProduct(rows[0]) : null;
+    return rows[0] ? (await withGallery([toProduct(rows[0])]))[0] : null;
   },
 
   async listForAdmin({ status, category, vendorId, search } = {}) {
@@ -106,7 +125,7 @@ export const productsModel = {
       params.push(like, like, like);
     }
     const rows = await query(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY p.id DESC LIMIT 500`, params);
-    return rows.map(toProduct);
+    return withGallery(rows.map(toProduct));
   },
 
   async updateAny(id, d) {
@@ -131,10 +150,10 @@ export const productsModel = {
 
   async findPublic(id, { requireVerified }) {
     const rows = await query(`${SELECT} WHERE p.id = ? AND p.status = 'active' AND ${visibleVendor(requireVerified)} LIMIT 1`, [id]);
-    return rows[0] ? toProduct(rows[0]) : null;
+    return rows[0] ? (await withGallery([toProduct(rows[0])]))[0] : null;
   },
 
-  // One picture per product.
+  // The main picture (one per product). More pictures go in setGallery.
   async setImage(productId, imageId) {
     if (imageId == null) await query('DELETE FROM product_images WHERE product_id = ?', [productId]);
     else {
@@ -143,6 +162,16 @@ export const productsModel = {
         [productId, imageId]
       );
     }
+  },
+
+  // Replaces the extra pictures with this list, in this order.
+  async setGallery(productId, imageIds) {
+    await query('DELETE FROM product_gallery WHERE product_id = ?', [productId]);
+    if (!imageIds || imageIds.length === 0) return;
+    await query(
+      `INSERT INTO product_gallery (product_id, image_id, position) VALUES ${imageIds.map(() => '(?, ?, ?)').join(',')}`,
+      imageIds.flatMap((id, i) => [productId, id, i])
+    );
   },
 
   async countByVendor(vendorId) {

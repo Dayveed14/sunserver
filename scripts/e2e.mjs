@@ -130,6 +130,32 @@ const cross = await client()('GET', `/shop/products/${pid}?state=abuja&areaId=ga
 assert.equal(cross.body.delivery.available, false);
 step(`shop is state-limited; product page says vendor is ${page.body.delivery.distanceKm} km away, delivery ₦${page.body.delivery.fee}`);
 
+// several pictures per product: the main one plus extras, in the vendor's order, shown on the shop page
+const extra = [];
+for (let n = 0; n < 6; n += 1) {
+  const r = await vendor('POST', '/vendor/images', null, {}, { type: 'image/png', data: png });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  extra.push(r.body.id);
+}
+const prodBody = { category: 'panel', name: 'Mono 550W', brand: 'Acme', rating: 550, price: 100000, inStock: true, status: 'active', imageId: img.body.id };
+const withGallery = await vendor('PUT', `/vendor/products/${pid}`, { ...prodBody, galleryIds: [extra[1], extra[0], extra[1], img.body.id] });
+assert.equal(withGallery.status, 200, JSON.stringify(withGallery.body));
+assert.deepEqual(withGallery.body.product.gallery.map((g) => g.id), [extra[1], extra[0]], 'order kept, repeats and the main picture dropped');
+assert.ok((await vendor('GET', '/vendor/products')).body.products.find((p) => p.id === pid).gallery.length === 2, 'the vendor list returns the extra pictures');
+const shopPage = (await client()('GET', `/shop/products/${pid}`)).body.product;
+assert.equal(shopPage.imageUrl, img.body.url);
+assert.deepEqual(shopPage.gallery.map((g) => g.id), [extra[1], extra[0]]);
+assert.ok((await fetch(base + shopPage.gallery[0].url.replace('/api', ''))).status === 200, 'an extra picture can be viewed');
+assert.equal((await vendor('PUT', `/vendor/products/${pid}`, { ...prodBody, galleryIds: extra.slice(0, 6) })).status, 400, 'more than five extra pictures is refused');
+const keep = await vendor('PUT', `/vendor/products/${pid}`, { ...prodBody, price: 101000 });
+assert.deepEqual(keep.body.product.gallery.map((g) => g.id), [extra[1], extra[0]], 'saving without a list keeps the pictures');
+const adminGal = await admin('PUT', `/admin/products/${pid}`, { ...prodBody, galleryIds: [extra[2]] });
+assert.equal(adminGal.status, 200, JSON.stringify(adminGal.body));
+assert.deepEqual(adminGal.body.product.gallery.map((g) => g.id), [extra[2]]);
+assert.equal((await vendor('PUT', `/vendor/products/${pid}`, { ...prodBody, galleryIds: [] })).body.product.gallery.length, 0);
+assert.equal((await client()('GET', `/shop/products/${pid}`)).body.product.gallery.length, 0);
+step('product with several pictures: order kept, main not repeated, limit of five, shown on the shop page, admin can edit, empty list clears');
+
 // more product types: a no-size cable, a sized charge controller, bad input, shop filters, and a deal that refuses non-core
 const cable = await vendor('POST', '/vendor/products', { category: 'cable', name: 'Solar cable 6mm 100m', price: 45000, inStock: true, status: 'active' });
 assert.equal(cable.status, 201, JSON.stringify(cable.body));

@@ -25,6 +25,7 @@ const toDeal = (r) => ({
   vendorArea: r.vendor_area ?? null,
   imageId: r.image_id == null ? null : Number(r.image_id),
   imageUrl: r.image_id == null ? null : `/api/images/${r.image_id}`,
+  gallery: [],
   title: r.title,
   description: r.description,
   installationIncluded: Boolean(r.installation_included),
@@ -76,6 +77,8 @@ async function attachItems(deals) {
     };
   }
   const extras = await query(`SELECT deal_id, name, qty, unit_price FROM deal_extras WHERE deal_id IN (${marks}) ORDER BY id`, deals.map((d) => d.id));
+  const gal = await query(`SELECT deal_id, image_id FROM deal_gallery WHERE deal_id IN (${marks}) ORDER BY deal_id, position, image_id`, deals.map((d) => d.id));
+  for (const g of gal) byDeal.get(Number(g.deal_id)).gallery.push({ id: Number(g.image_id), url: `/api/images/${g.image_id}` });
   for (const x of extras) byDeal.get(Number(x.deal_id)).extras.push({ name: x.name, qty: Number(x.qty), unitPrice: Number(x.unit_price) });
   for (const r of rows) {
     byDeal.get(Number(r.deal_id)).items.push({
@@ -133,6 +136,16 @@ const writeLease = async (conn, dealId, t) => {
 };
 
 export const dealsModel = {
+  // Replaces the extra pictures with this list, in this order.
+  async setGallery(dealId, imageIds) {
+    await query('DELETE FROM deal_gallery WHERE deal_id = ?', [dealId]);
+    if (!imageIds || imageIds.length === 0) return;
+    await query(
+      `INSERT INTO deal_gallery (deal_id, image_id, position) VALUES ${imageIds.map(() => '(?, ?, ?)').join(',')}`,
+      imageIds.flatMap((id, i) => [dealId, id, i])
+    );
+  },
+
   async setImage(dealId, imageId) {
     if (imageId == null) await query('DELETE FROM deal_images WHERE deal_id = ?', [dealId]);
     else {

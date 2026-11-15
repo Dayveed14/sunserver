@@ -58,6 +58,18 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
     }
   }
 
+  // Extra pictures: each must be one this vendor uploaded; the main picture is never repeated in the list.
+  async function cleanGallery(vendorId, ids, mainId) {
+    if (ids === undefined) return undefined;
+    const list = ids.filter((id) => id !== mainId);
+    for (const id of list) {
+      if (imagesModel && !(await imagesModel.ownedBy(id, vendorId))) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'One of the pictures was not found. Upload it again.', { fields: { galleryIds: 'Upload the picture again.' } });
+      }
+    }
+    return list;
+  }
+
   const withSpecs = (deal) => ({ ...deal, specs: dealSpecs(deal.items), plans: plansOffered(deal) });
 
   return {
@@ -75,8 +87,10 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
 
     async createProduct(vendorId, data) {
       await checkImage(vendorId, data.imageId);
+      const gallery = await cleanGallery(vendorId, data.galleryIds, data.imageId);
       const id = await productsModel.create(vendorId, data);
       if (data.imageId != null) await productsModel.setImage?.(id, data.imageId);
+      if (gallery !== undefined) await productsModel.setGallery?.(id, gallery);
       return productsModel.findOwned(id, vendorId);
     },
 
@@ -90,8 +104,10 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
         });
       }
       await checkImage(vendorId, data.imageId);
+      const gallery = await cleanGallery(vendorId, data.galleryIds, data.imageId);
       await productsModel.update(id, vendorId, data);
       if (data.imageId !== undefined) await productsModel.setImage?.(id, data.imageId);
+      if (gallery !== undefined) await productsModel.setGallery?.(id, gallery);
       return productsModel.findOwned(id, vendorId);
     },
 
@@ -110,8 +126,10 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
       if (data.eaas && !isSystemDeal(items)) throw new HttpError(400, 'INVALID_DEAL', 'Energy as a service needs a full system: panels, an inverter and a battery.', { fields: { items: 'Add panels, an inverter and a battery to offer energy as a service.' } });
       checkBuyPrice(data.buyPrice, items, extras);
       await checkImage(vendorId, data.imageId);
+      const gallery = await cleanGallery(vendorId, data.galleryIds, data.imageId);
       const id = await dealsModel.create(vendorId, { ...data, items, extras });
       if (data.imageId != null) await dealsModel.setImage?.(id, data.imageId);
+      if (gallery !== undefined) await dealsModel.setGallery?.(id, gallery);
       return withSpecs(await dealsModel.findOwned(id, vendorId));
     },
 
@@ -123,8 +141,10 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
       if (data.eaas && !isSystemDeal(items)) throw new HttpError(400, 'INVALID_DEAL', 'Energy as a service needs a full system: panels, an inverter and a battery.', { fields: { items: 'Add panels, an inverter and a battery to offer energy as a service.' } });
       checkBuyPrice(data.buyPrice, items, extras);
       await checkImage(vendorId, data.imageId);
+      const gallery = await cleanGallery(vendorId, data.galleryIds, data.imageId);
       await dealsModel.update(id, vendorId, { ...data, items, extras });
       await dealsModel.setImage?.(id, data.imageId ?? null);
+      if (gallery !== undefined) await dealsModel.setGallery?.(id, gallery);
       return withSpecs(await dealsModel.findOwned(id, vendorId));
     },
 

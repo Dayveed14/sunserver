@@ -3,6 +3,14 @@ import { CATEGORY_SPECS, PRODUCT_CATEGORIES, isCore } from '../utils/productCate
 import { EAAS_RULES, validateEaasTerms } from '../utils/eaas.js';
 import { LEASE_RULES, validateLeaseTerms } from '../utils/lease.js';
 
+// Extra pictures beside the main one: at most 5, no repeats. Left out means "do not change them".
+export const MAX_GALLERY = 5;
+const galleryIds = z
+  .array(z.number().int().positive())
+  .max(MAX_GALLERY, `Add up to ${MAX_GALLERY} more pictures.`)
+  .transform((ids) => [...new Set(ids)])
+  .optional();
+
 const naira = z.number({ invalid_type_error: 'Enter an amount in naira.' }).int('Use a whole number of naira.').min(50, 'That looks too low.').max(2_000_000_000, 'That looks too high.');
 const optionalText = (max) =>
   z.string().trim().max(max, `Keep this under ${max} characters.`).optional().nullable().transform((v) => (v ? v : null));
@@ -23,6 +31,7 @@ export const productSchema = z
     description: optionalText(5000),
     status: z.enum(['active', 'hidden']).default('active'),
     imageId: z.number().int().positive().nullable().optional(),
+    galleryIds: galleryIds,
   })
   .superRefine((p, ctx) => {
     const bad = (path, message) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -104,6 +113,7 @@ export const dealSchema = z
     buyPrice: naira.nullable().optional(),
     lease: leaseSchema.nullable().optional(),
     imageId: z.number().int().positive().nullable().optional(),
+    galleryIds: galleryIds,
     rentMonthly: naira.nullable().optional(),
     eaas: eaasSchema.nullable().optional(),
     status: z.enum(['draft', 'active', 'paused']).default('draft'),
@@ -133,6 +143,7 @@ export const dealSchema = z
     leaseMonths: null,
     leaseTerms: d.lease ? { depositPct: Math.round(d.lease.depositPct * 100) / 10000, tenors: [...new Set(d.lease.tenors)].sort((a, b) => a - b) } : null,
     imageId: d.imageId ?? null,
+    galleryIds: d.galleryIds,
     rentMonthly: d.rentMonthly ?? null,
     // Energy as a service is priced from these terms; the old typed-in monthly fee is no longer used.
     eaasMonthly: null,

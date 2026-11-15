@@ -184,6 +184,14 @@ assert.equal(((await vendorB('GET', '/vendor/products')).body.products ?? []).so
 // vendor B cannot sneak A's products into B's own deal
 const sneaky = await vendorB('POST', '/vendor/deals', { title: 'Stolen stock', items: [{ productId: panelA, qty: 6 }, { productId: invA, qty: 1 }, { productId: batA, qty: 1 }], installationIncluded: true, buyPrice: 1500000, status: 'active' });
 assert.ok(sneaky.status >= 400 && sneaky.status < 500, `a vendor put another vendor's products in their deal (${sneaky.status})`);
+// vendor B cannot attach A's pictures (main or extra) to B's own product or deal
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
+const picA = await vendorA('POST', '/vendor/images', null, {}, { type: 'image/png', data: png });
+assert.equal(picA.status, 201, JSON.stringify(picA.body));
+const ownB = { category: 'panel', name: 'B panel 550W', rating: 550, price: 100000, inStock: true, status: 'active' };
+assert.equal((await vendorB('POST', '/vendor/products', { ...ownB, galleryIds: [picA.body.id] })).status, 400, "extra picture of another vendor refused");
+assert.equal((await vendorB('POST', '/vendor/products', { ...ownB, imageId: picA.body.id })).status, 400, "main picture of another vendor refused");
+assert.equal((await vendorB('POST', '/vendor/products', { ...ownB, galleryIds: [1, 2, 3, 4, 5, 6] })).status, 400, 'more than five extra pictures refused');
 step("vendor B cannot edit, archive, pause or re-use vendor A's products and deals, and A's data is unchanged");
 
 // customer A buys; customer B tries to read / confirm A's order

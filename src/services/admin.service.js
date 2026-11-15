@@ -115,13 +115,25 @@ export function createAdminService({ registry, settingsModel, auditModel, usersM
       if (data.imageId != null && imagesModel && !(await imagesModel.exists(data.imageId))) {
         throw new HttpError(400, 'VALIDATION_ERROR', 'That picture was not found. Upload it again.', { fields: { imageId: 'Upload the picture again.' } });
       }
+      let gallery;
+      if (data.galleryIds !== undefined) {
+        gallery = data.galleryIds.filter((id) => id !== data.imageId);
+        for (const id of gallery) {
+          if (imagesModel && !(await imagesModel.exists(id))) {
+            throw new HttpError(400, 'VALIDATION_ERROR', 'One of the pictures was not found. Upload it again.', { fields: { galleryIds: 'Upload the picture again.' } });
+          }
+        }
+      }
       await productsModel.updateAny(productId, data);
       if (data.imageId !== undefined) await productsModel.setImage?.(productId, data.imageId);
+      if (gallery !== undefined) await productsModel.setGallery?.(productId, gallery);
       const after = await productsModel.findAny(productId);
       const diff = {};
       for (const k of ['name', 'brand', 'rating', 'price', 'inStock', 'warrantyYears', 'status', 'description', 'imageId']) {
         if (existing[k] !== after[k]) diff[k] = { from: existing[k] ?? null, to: after[k] ?? null };
       }
+      const galleryOf = (p) => (p.gallery ?? []).map((g) => g.id).join(',');
+      if (galleryOf(existing) !== galleryOf(after)) diff.gallery = { from: galleryOf(existing), to: galleryOf(after) };
       await auditModel.add({ adminId, action: 'product.update', target: `product:${productId}`, detail: diff });
       return after;
     },

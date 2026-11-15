@@ -37,6 +37,7 @@ export const publicProduct = (p) => ({
   warrantyYears: p.warrantyYears,
   description: p.description,
   imageUrl: p.imageUrl ?? null,
+  gallery: p.gallery ?? [],
   vendor: { id: p.vendorId, name: p.vendorName, verified: p.vendorVerified, state: p.vendorState ?? null },
 });
 
@@ -45,6 +46,7 @@ export const publicDeal = (deal) => ({
   title: deal.title,
   description: deal.description,
   imageUrl: deal.imageUrl ?? null,
+  gallery: deal.gallery ?? [],
   vendor: { id: deal.vendorId, name: deal.vendorName, verified: deal.vendorVerified, state: deal.vendorState ?? null },
   installationIncluded: deal.installationIncluded,
   warrantyYears: deal.warrantyYears,
