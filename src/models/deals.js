@@ -5,10 +5,11 @@ const SELECT = `
   SELECT d.id, d.vendor_id, d.title, d.description, d.installation_included, d.warranty_years,
          d.buy_price, d.lease_deposit, d.lease_monthly, d.lease_months, d.rent_monthly,
          d.eaas_monthly, d.eaas_months, d.status, d.created_at, d.updated_at,
-         v.company_name AS vendor_name, v.verification_status AS vendor_verification, v.vendor_type, v.subscription_paid_until,
+         v.company_name AS vendor_name, v.verification_status AS vendor_verification, v.vendor_type, v.subscription_paid_until, vu.role AS vendor_role,
          di.image_id, va.state AS vendor_state, va.area_id AS vendor_area
   FROM deals d
   JOIN vendor_profiles v ON v.user_id = d.vendor_id
+  JOIN users vu ON vu.id = d.vendor_id
   LEFT JOIN deal_images di ON di.deal_id = d.id
   LEFT JOIN addresses va ON va.user_id = d.vendor_id`;
 
@@ -18,6 +19,7 @@ const toDeal = (r) => ({
   id: Number(r.id),
   vendorId: Number(r.vendor_id),
   vendorName: r.vendor_name,
+  vendorRole: r.vendor_role,
   vendorVerified: r.vendor_verification === 'verified',
   vendorVerification: r.vendor_verification,
   vendorSubscriptionOk: stateOf({ vendorType: r.vendor_type, paidUntil: r.subscription_paid_until }).ok,

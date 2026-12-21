@@ -69,7 +69,15 @@ export function createMailer({ apiKey, from, isProd }) {
         console.log(`[mail:dev] To ${to}: ${subject}\n  ${lines.join('\n  ')}${button ? `\n  ${button.label}: ${button.url}` : ''}`);
         return { delivered: false };
       }
-      const { error } = await client.emails.send({ from, to: Array.isArray(to) ? to : [to], subject, html, text });
+      // Resend allows only a few sends a second, and a paid order sends several in a row (customer, admin, each vendor).
+      // A rate-limited send is tried again after a short wait instead of being lost.
+      let error;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        ({ error } = await client.emails.send({ from, to: Array.isArray(to) ? to : [to], subject, html, text }));
+        const limited = error && (error.statusCode === 429 || /rate.?limit|too many/i.test(`${error.name ?? ''} ${error.message ?? ''}`));
+        if (!limited) break;
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+      }
       if (error) throw new Error(error.message ?? 'Resend rejected the email');
       return { delivered: true };
     },

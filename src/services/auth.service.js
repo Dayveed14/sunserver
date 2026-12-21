@@ -7,14 +7,14 @@ const PURPOSE = 'verify_email';
 // Compared against when an email doesn't exist, so response time doesn't reveal which emails are registered.
 const DUMMY_HASH = bcrypt.hashSync('solalium-timing-equaliser', 10);
 
-const ROLE_LABEL = { individual: 'individual', business: 'business', vendor: 'vendor', admin: 'admin', installer: 'installer', field_agent: 'field agent' };
+const ROLE_LABEL = { individual: 'individual', business: 'business', vendor: 'vendor', admin: 'admin', installer: 'installer', solar_company: 'solar company', field_agent: 'field agent' };
 // If a person has several accounts on one email, log in to the first of these they have.
-const LOGIN_PRIORITY = ['admin', 'individual', 'business', 'vendor', 'installer', 'field_agent'];
+const LOGIN_PRIORITY = ['admin', 'individual', 'business', 'vendor', 'installer', 'solar_company', 'field_agent'];
 const byPriority = (a, b) => LOGIN_PRIORITY.indexOf(a.role) - LOGIN_PRIORITY.indexOf(b.role);
 
 export function createAuthService({ users, otps, resets, mailer, config, now = () => new Date(), onAccountCreated = async () => {} }) {
   // New vendors pay the registration fee only when registration is switched to paid (config/launch.js).
-  const feeStatusFor = (role) => (role === 'vendor' && config.vendorRegistrationFeeRequired ? 'unpaid' : 'waived');
+  const feeStatusFor = (role) => ((role === 'vendor' || role === 'solar_company') && config.vendorRegistrationFeeRequired ? 'unpaid' : 'waived');
 
   const { otp: otpCfg, login: loginCfg } = config;
   const resetCfg = config.reset ?? { ttlMinutes: 60, cooldownSeconds: 60, maxPerHour: 5 };

@@ -15,7 +15,7 @@ const SELECT_USER = `
   LEFT JOIN installer_profiles i ON i.user_id = u.id
   LEFT JOIN addresses a ON a.user_id = u.id`;
 
-const ROLE_ORDER = { admin: 0, individual: 1, business: 2, vendor: 3, installer: 4, field_agent: 5 };
+const ROLE_ORDER = { admin: 0, individual: 1, business: 2, vendor: 3, installer: 4, solar_company: 5, field_agent: 6 };
 const byRole = (a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role];
 
 async function writeAddress(conn, userId, address) {
@@ -36,6 +36,10 @@ async function insertProfile(conn, userId, role, companyName, feeStatus = 'waive
     await conn.execute('INSERT INTO vendor_profiles (user_id, company_name, registration_fee_status, vendor_type) VALUES (?, ?, ?, ?)', [userId, companyName, feeStatus, vendorType]);
   } else if (role === 'installer') {
     await conn.execute('INSERT INTO installer_profiles (user_id) VALUES (?)', [userId]);
+  } else if (role === 'solar_company') {
+    // One account, both sides: it sells like a vendor (always a registered company, so the CAC is required) and installs like an installer.
+    await conn.execute("INSERT INTO vendor_profiles (user_id, company_name, registration_fee_status, vendor_type) VALUES (?, ?, ?, 'company')", [userId, companyName, feeStatus]);
+    await conn.execute('INSERT INTO installer_profiles (user_id) VALUES (?)', [userId]);
   }
 }
 
@@ -45,8 +49,8 @@ const toAdminUser = (r) => ({
   phone: r.phone ?? null, createdAt: r.created_at, documentCount: Number(r.doc_count ?? 0),
   address: r.address_line ? { line: r.address_line, state: r.address_state, areaId: r.address_area } : null,
   vendorType: r.vendor_type ?? null,
-  verification: r.role === 'vendor' ? r.vendor_verification : r.role === 'installer' ? r.installer_verification : null,
-  verificationNote: (r.role === 'vendor' ? r.vendor_note : r.role === 'installer' ? r.installer_note : null) ?? null,
+  verification: r.role === 'vendor' || r.role === 'solar_company' ? r.vendor_verification : r.role === 'installer' ? r.installer_verification : null,
+  verificationNote: (r.role === 'vendor' || r.role === 'solar_company' ? r.vendor_note : r.role === 'installer' ? r.installer_note : null) ?? null,
   quizSubmittedAt: r.installer_quiz_at ?? null,
 });
 
@@ -174,9 +178,13 @@ export const usersModel = {
     if (r.role === 'individual' || r.role === 'business') {
       stats.orders = await one('SELECT COUNT(*) AS n FROM orders WHERE customer_id = ?');
       stats.installations = await one('SELECT COUNT(*) AS n FROM install_requests WHERE customer_id = ?');
-    } else if (r.role === 'vendor') {
+    } else if (r.role === 'vendor' || r.role === 'solar_company') {
       stats.products = await one('SELECT COUNT(*) AS n FROM products WHERE vendor_id = ?');
       stats.orders = await one('SELECT COUNT(*) AS n FROM vendor_orders WHERE vendor_id = ?');
+      if (r.role === 'solar_company') {
+        stats.jobsTaken = await one("SELECT COUNT(*) AS n FROM install_requests WHERE installer_id = ?");
+        stats.jobsCompleted = await one("SELECT COUNT(*) AS n FROM install_requests WHERE installer_id = ? AND status = 'completed'");
+      }
     } else if (r.role === 'installer') {
       stats.jobsTaken = await one("SELECT COUNT(*) AS n FROM install_requests WHERE installer_id = ?");
       stats.jobsCompleted = await one("SELECT COUNT(*) AS n FROM install_requests WHERE installer_id = ? AND status = 'completed'");

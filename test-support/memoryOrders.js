@@ -22,7 +22,7 @@ export function createMemoryOrdersModel(directory, now = () => new Date()) {
       const o = {
         id: ++seq, publicRef: d.publicRef, customerId: d.customerId, status: 'pending_payment',
         shipName: d.ship.name, shipPhone: d.ship.phone, shipAddress: d.ship.address, shipState: d.ship.state, shipArea: d.ship.area,
-        subtotal: d.subtotal, serviceCharge: d.serviceCharge ?? 0, deliveryFee: d.deliveryFee, total: d.total, idempotencyKey: d.idempotencyKey,
+        subtotal: d.subtotal, serviceCharge: d.serviceCharge ?? 0, deliveryFee: d.deliveryFee, total: d.total, idempotencyKey: d.idempotencyKey, termsVersion: d.termsVersion ?? null,
         createdAt: now(), paidAt: null, vendorOrders: [],
       };
       for (const v of d.vendorOrders) {
@@ -71,15 +71,17 @@ export function createMemoryOrdersModel(directory, now = () => new Date()) {
     async addEvent(e) { events.push({ id: ++seq, voId: null, actorId: null, note: null, ...e, at: new Date() }); },
     async events(orderId) { return events.filter((e) => e.orderId === orderId).map((e) => ({ ...e })); },
 
-    async transition(voId, { from, to, stamp, stampIfNull = [], set = {} }, at) {
+    async transition(voId, { from, to, stamp, stampIfNull = [], set = {}, setSql = {} }, at) {
       const vo = vos.get(voId);
       if (!vo || !from.includes(vo.status)) return false;
       vo.status = to;
       if (stamp) vo[stamp] = at;
       for (const c of stampIfNull) vo[c] ??= at;
       for (const [c, v] of Object.entries(set)) vo[c === 'auto_completed' ? 'autoCompleted' : c] = Boolean(v);
+      if (setSql.logistics_status) { vo.logisticsStatus = vo.deliveryFee > 0 ? 'owed' : 'none'; vo.logisticsAmount = vo.deliveryFee; }
       return true;
     },
+    async markLogisticsPaid(voId, at) { const vo = vos.get(voId); if (!vo || vo.logisticsStatus !== 'owed') return false; vo.logisticsStatus = 'paid'; vo.logisticsPaidAt = at; return true; },
     async flagRefund(voId) { vos.get(voId).refundNeeded = true; },
     async clearRefund(voId) { const vo = vos.get(voId); if (!vo?.refundNeeded) return false; vo.refundNeeded = false; return true; },
 
@@ -109,7 +111,9 @@ export function createMemoryOrdersModel(directory, now = () => new Date()) {
     },
     async stats() {
       const paid = orders.filter((o) => o.status === 'paid');
-      return { orders: paid.length, gmv: paid.reduce((s, o) => s + o.total, 0), platform_revenue: [...vos.values()].filter((v) => !['rejected', 'cancelled'].includes(v.status) && orders.find((o) => o.id === v.orderId).status === 'paid').reduce((a, v) => a + v.serviceCharge + v.commission, 0) };
+      const all = [...vos.values()];
+      const sum = (st) => all.filter((v) => v.logisticsStatus === st).reduce((a, v) => a + (v.logisticsAmount ?? 0), 0);
+      return { logistics_owed: sum('owed'), logistics_owed_orders: all.filter((v) => v.logisticsStatus === 'owed').length, logistics_paid: sum('paid'), orders: paid.length, gmv: paid.reduce((s, o) => s + o.total, 0), platform_revenue: [...vos.values()].filter((v) => !['rejected', 'cancelled'].includes(v.status) && orders.find((o) => o.id === v.orderId).status === 'paid').reduce((a, v) => a + v.serviceCharge + v.commission, 0) };
     },
     async dueForAutoReceive(before) {
       return [...vos.values()].filter((v) => v.status === 'delivered' && v.delivered_at <= before).map((v) => v.id);

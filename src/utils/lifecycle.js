@@ -21,7 +21,9 @@ export const ACTIONS = {
   reject: { from: ['placed'], to: 'rejected', actors: ['vendor', 'admin'], refund: true },
   // A rider may collect as soon as the order is accepted: the vendor may have forgotten to press "ready".
   pickup: { from: ['accepted', 'preparing', 'ready_for_pickup'], to: 'out_for_delivery', stamp: 'picked_up_at', stampIfNull: ['ready_at'], actors: ['logistics', 'admin'] },
-  deliver: { from: ['out_for_delivery'], to: 'delivered', stamp: 'delivered_at', actors: ['logistics', 'admin'] },
+  // Delivery also records what the logistics partner is owed (the delivery fee, if there was one), in the same statement,
+  // so an order can never be delivered without the ledger knowing. setSql holds fixed SQL written here, never user input.
+  deliver: { from: ['out_for_delivery'], to: 'delivered', stamp: 'delivered_at', actors: ['logistics', 'admin'], setSql: { logistics_status: "CASE WHEN delivery_fee > 0 THEN 'owed' ELSE 'none' END", logistics_amount: 'delivery_fee' } },
   receive: { from: ['delivered'], to: 'completed', stamp: 'completed_at', actors: ['customer', 'admin'] },
   // Done by the system, not a person: the customer did not confirm within the time allowed.
   autoReceive: { from: ['delivered'], to: 'completed', stamp: 'completed_at', set: { auto_completed: 1 }, actors: ['system'] },

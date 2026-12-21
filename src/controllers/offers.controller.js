@@ -1,5 +1,6 @@
 import { asyncHandler } from '../lib/httpError.js';
-import { offersService } from '../services/index.js';
+import { offersService, requestPaymentsService } from '../services/index.js';
+import { destinationOf } from '../utils/destination.js';
 import { numId } from '../utils/params.js';
 
 // Everything a customer can choose for one saved assessment, for one way of paying.
@@ -19,4 +20,13 @@ export const listMyRequests = asyncHandler(async (req, res) => res.json({ reques
 export const cancelRequest = asyncHandler(async (req, res) => {
   await offersService.cancel(req.user.id, numId(req.params.id));
   res.status(204).end();
+});
+
+// The customer reviews what a vendor-accepted request will cost (delivery included), then pays for it as an order.
+export const quoteRequest = asyncHandler(async (req, res) => {
+  res.json(await requestPaymentsService.quote(req.user, numId(req.params.id), destinationOf(req.user, req.valid.destination)));
+});
+export const payRequest = asyncHandler(async (req, res) => {
+  const out = await requestPaymentsService.pay(req.user, numId(req.params.id), { destination: destinationOf(req.user, req.valid.destination), termsVersion: req.valid.termsVersion, autoChargeConsent: req.valid.autoChargeConsent });
+  res.status(out.alreadyPaid ? 200 : 201).json(out);
 });

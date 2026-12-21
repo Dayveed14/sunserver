@@ -23,7 +23,10 @@ const destination = z
 export const cartSchema = z.object({
   items: z.array(item).min(1, 'Your cart is empty').max(30, 'Too many items in one order'),
   destination: destination.optional(), // omitted = the customer's saved address
+  termsVersion: z.string().trim().max(20).optional(), // required to pay: the Terms version the customer ticked
 });
+
+export const requestPaySchema = z.object({ destination: destination.optional(), termsVersion: z.string().trim().max(20).optional(), autoChargeConsent: z.boolean().optional() });
 
 export const verifySchema = z.object({ reference: z.string().trim().min(6).max(80) });
 export const noteSchema = z.object({ note: z.string().trim().max(300).optional() });

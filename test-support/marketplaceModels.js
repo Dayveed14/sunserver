@@ -62,6 +62,12 @@ export function createMarketplaceModels() {
     async listForCustomer(customerId) { return requests.filter((r) => r.customerId === customerId); },
     async setStatusForVendor(id, vendorId, status) { const r = requests.find((x) => x.id === id && x.vendorId === vendorId); if (!r) return false; r.status = status; return true; },
     async cancelForCustomer(id, customerId) { const r = requests.find((x) => x.id === id && x.customerId === customerId && ['new', 'contacted'].includes(x.status)); if (!r) return false; r.status = 'cancelled'; return true; },
+    async acceptForVendor(id, vendorId) { const r = requests.find((x) => x.id === id && x.vendorId === vendorId && x.status === 'new' && x.plan === 'buy'); if (!r) return false; r.status = 'accepted'; return true; },
+    async declineForVendor(id, vendorId) { const r = requests.find((x) => x.id === id && x.vendorId === vendorId && ['new', 'contacted', 'accepted'].includes(x.status) && !x.orderId); if (!r) return false; r.status = 'declined'; return true; },
+    async findForNotice(id) {
+      const r = requests.find((x) => x.id === id);
+      return r ? { id: r.id, kind: r.kind, plan: r.plan, status: r.status, upfront: r.upfrontPrice ?? null, customerId: r.customerId, vendorId: r.vendorId, customer: { email: `c${r.customerId}@x.ng`, fullName: `Customer ${r.customerId}` }, vendor: { email: `v${r.vendorId}@x.ng`, companyName: `Vendor ${r.vendorId}` } } : null;
+    },
     async countNewForVendor(vendorId) { return requests.filter((r) => r.vendorId === vendorId && r.status === 'new').length; },
   };
 

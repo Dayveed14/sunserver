@@ -64,7 +64,9 @@ export const ASSUMPTIONS = {
 
   financing: {
     lease: { termMonths: 12, markupPct: 0.25, depositPct: 0.3 }, // pay small small: deposit then 12 months; you own it at the end (vendors also offer 3, 4 and 6 months)
-    rent: { monthlyPct: 0.035 }, // of system cost per month; maintenance included, cancel any time
+    // Rent: the customer is given the equipment and looks after it (servicing and any fault are theirs to pay). A fixed term,
+    // with a refundable security deposit held by the platform. The vendor sets the monthly rent on the deal.
+    rent: { monthlyPct: 0.035, termMonths: 6, depositMonths: 1 }, // monthlyPct: of system cost per month, a guide for vendors
     // Pay monthly, provider owns and runs it. Priced by marketplace/eaas.js; installation is spread over the monthly
     // payments here so the card can honestly say "no upfront payment". Vendors may offer paying it upfront for less.
     eaas: { termMonths: 60, installationMode: 'rolled' },

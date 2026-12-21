@@ -1,4 +1,4 @@
-import { DELIVERY_RULES, buildFeeMatrix, quoteTrip } from '../utils/delivery.js';
+import { DELIVERY_RULES, buildFeeMatrix, feeForDistance, quoteTrip } from '../utils/delivery.js';
 import { findArea } from '../utils/areas.js';
 
 // Keeps each vendor's delivery prices to every area, and answers "what does delivery cost from these vendors to here?".
@@ -19,7 +19,7 @@ export function createFeesService({ model, rules = DELIVERY_RULES }) {
     return all.length;
   }
 
-  // One price per vendor for delivering to `destination` ({ state, areaId }). Vendors in another state cannot deliver.
+  // One price per vendor for delivering to `destination` ({ state, areaId }). Each vendor entry may carry `vehicle` ('bike' | 'car'). Vendors in another state cannot deliver.
   // Returns { fees: Map(vendorId -> { fee, distanceKm, zone }), unreachable: [vendorId] }.
   async function quote(vendors, destination) {
     const dest = findArea(destination.state, destination.areaId);
@@ -38,7 +38,10 @@ export function createFeesService({ model, rules = DELIVERY_RULES }) {
         const trip = quoteTrip({ from: { state: v.state, areaId: v.areaId }, to: destination }, rules);
         row = { fee: trip.fee, distanceKm: trip.distanceKm };
       }
-      fees.set(v.vendorId, { fee: row.fee, distanceKm: row.distanceKm, zone: dest.zone });
+      // The saved fee is the bike price. A car costs more for the same distance.
+      const vehicle = v.vehicle === 'car' ? 'car' : 'bike';
+      const fee = vehicle === 'car' ? feeForDistance(row.distanceKm, rules, 'car') : row.fee;
+      fees.set(v.vendorId, { fee, distanceKm: row.distanceKm, zone: dest.zone, vehicle });
     }
     return { fees, unreachable };
   }

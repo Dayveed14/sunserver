@@ -63,7 +63,14 @@ const CORE = ['panel', 'inverter', 'battery'];
 // Energy as a service needs a business account, and (for a field audit) enough daily energy use to be worth a vendor's capital.
 const eaasOfferedFor = (role, input) => eaasOffered(role) && input?.eaasAllowed !== false;
 
-export function createOffersService({ productsModel, dealsModel, requestsModel, assessmentsModel, config }) {
+export function createOffersService({ productsModel, dealsModel, requestsModel, assessmentsModel, config, notifier = null, rules = null }) {
+  // The admin can switch lease and rent plans off (Pricing & rules). Tests and old callers pass no rules: everything is on.
+  const planOn = (p) => !rules || (p === 'lease' ? Number(rules.leaseEnabled) === 1 : p === 'rent' ? Number(rules.rentEnabled) === 1 : p === 'eaas' ? Number(rules.eaasEnabled) === 1 : true);
+  // Tell the vendor (email + bell) that a request arrived. Never lets a notification problem undo the request.
+  const tellVendor = async (id, type = 'request_new') => {
+    if (!notifier || !requestsModel.findForNotice) return;
+    try { const request = await requestsModel.findForNotice(id); if (request) await notifier.notify(type, { request }); } catch (err) { console.error(`[offers] ${type} notice failed: ${err.message}`); }
+  };
   const visible = vendorVisible(config.requireVerified);
   const verifiedOpt = { requireVerified: config.requireVerified };
 
@@ -102,6 +109,7 @@ export function createOffersService({ productsModel, dealsModel, requestsModel, 
   return {
     async getOffers(userId, assessmentId, plan, role) {
       if (!PLANS.includes(plan)) throw bad('VALIDATION_ERROR', 'Choose buy, lease, rent or energy as a service.');
+      if (!planOn(plan)) throw bad('NOT_AVAILABLE', 'That payment plan is not available right now.');
       const { row, result, requirement, baseline } = await loadAssessment(userId, assessmentId);
       const eaasOk = eaasOfferedFor(role, row.input_json);
       if (plan === 'eaas' && !eaasOk) throw bad('NOT_AVAILABLE', eaasOffered(role) ? 'Energy as a service is offered from a larger daily energy use than this site has.' : 'Energy as a service is offered to business accounts only.');
@@ -109,7 +117,7 @@ export function createOffersService({ productsModel, dealsModel, requestsModel, 
       const budget = Number.isFinite(row.input_json?.budget) && row.input_json.budget > 0 ? row.input_json.budget : null;
 
       const counts = {};
-      for (const p of PLANS) if (p !== 'eaas' || eaasOk) counts[p] = matchDeals(requirement, deals, p, baseline).length;
+      for (const p of PLANS) if (planOn(p) && (p !== 'eaas' || eaasOk)) counts[p] = matchDeals(requirement, deals, p, baseline).length;
       const matches = matchDeals(requirement, deals, plan, baseline);
 
       const out = {
@@ -151,7 +159,7 @@ export function createOffersService({ productsModel, dealsModel, requestsModel, 
       }
       const otherPlans = [];
       for (const other of PLANS) {
-        if (other === plan || (other === 'eaas' && !eaasOk)) continue;
+        if (other === plan || !planOn(other) || (other === 'eaas' && !eaasOk)) continue;
         const best = matchDeals(requirement, deals, other, baseline)[0];
         if (best) otherPlans.push({ plan: other, upfront: best.offer.upfront ?? 0, monthly: best.offer.monthly, dealTitle: best.deal.title });
       }
@@ -163,6 +171,7 @@ export function createOffersService({ productsModel, dealsModel, requestsModel, 
 
     async createRequests(userId, assessmentId, body, role) {
       const { row, result, requirement, baseline } = await loadAssessment(userId, assessmentId);
+      if (!planOn(body.plan)) throw bad('NOT_AVAILABLE', 'That payment plan is not available right now.');
       if (body.plan === 'eaas' && !eaasOfferedFor(role, row.input_json)) throw bad('NOT_AVAILABLE', 'Energy as a service is not offered for this assessment.');
       const needs = {
         segment: result.segment,
@@ -201,6 +210,7 @@ export function createOffersService({ productsModel, dealsModel, requestsModel, 
           message: body.message,
           summary: { needs, deal: { ...publicDeal(deal), specs }, offer },
         });
+        await tellVendor(id);
         return { requests: [{ id, vendorName: deal.vendorName, status: 'new' }] };
       }
 
@@ -236,6 +246,7 @@ export function createOffersService({ productsModel, dealsModel, requestsModel, 
           },
         });
         created.push({ id, vendorName: v.vendorName, status: 'new' });
+        await tellVendor(id);
       }
       return { requests: created };
     },
@@ -246,6 +257,7 @@ export function createOffersService({ productsModel, dealsModel, requestsModel, 
       if (!(await requestsModel.cancelForCustomer(id, userId))) {
         throw new HttpError(404, 'NOT_FOUND', 'Request not found, or it can no longer be cancelled.');
       }
+      await tellVendor(id, 'request_cancelled');
     },
   };
 }

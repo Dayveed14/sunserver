@@ -1,16 +1,21 @@
 import { HttpError } from '../lib/httpError.js';
+import { REQUEST_PAYMENT_HOURS } from '../utils/terms.js';
 import { EAAS_RULES, computeEaas, componentsFromItems } from '../utils/eaas.js';
 import { leaseOptions } from '../utils/lease.js';
 import { checkDealComposition, dealSpecs, isSystemDeal, plansOffered } from '../utils/matching.js';
 
 // Vendor-side rules: what a vendor may list and how a deal must be put together.
 // Models are injected so the rules can be tested without a database.
-export function createCatalogService({ productsModel, dealsModel, requestsModel, vendorsModel, imagesModel = null }) {
+export function createCatalogService({ productsModel, dealsModel, requestsModel, vendorsModel, imagesModel = null, notifier = null, rules = null }) {
+  const leaseOn = () => !rules || Number(rules.leaseEnabled) === 1;
+  const SWITCH = { lease: 'leaseEnabled', eaas: 'eaasEnabled', rent: 'rentEnabled' };
+  const planOn = (plan) => !rules || !SWITCH[plan] || Number(rules[SWITCH[plan]]) === 1;
   const notFound = (what) => new HttpError(404, 'NOT_FOUND', `${what} not found.`);
-  // Energy-as-a-Service ties a vendor to a customer for years, so only registered companies may offer it.
-  const assertCompany = async (vendorId) => {
-    const p = await vendorsModel.getProfile(vendorId);
-    if (p?.vendorType !== 'company') throw new HttpError(403, 'EAAS_COMPANY_ONLY', 'Only company vendors can offer Energy-as-a-Service. Register as a company and upload your CAC to unlock it.');
+  // Rent and Energy-as-a-Service tie a supplier to a customer for years (the supplier owns and services the equipment, and controls the power),
+  // so only solar companies may offer them. Vendors sell outright or on a lease.
+  const isSolarCompany = async (vendorId) => (await vendorsModel.getProfile(vendorId))?.role === 'solar_company';
+  const assertSolarCompany = async (vendorId, what = 'Energy-as-a-Service') => {
+    if (!(await isSolarCompany(vendorId))) throw new HttpError(403, 'SOLAR_COMPANY_ONLY', `Only solar companies can offer ${what}. Vendors sell outright or on a lease.`);
   };
 
   // Turns the vendor's picks into full items, making sure every product is theirs and still listed.
@@ -120,7 +125,8 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
     },
 
     async createDeal(vendorId, data) {
-      if (data.eaas) await assertCompany(vendorId);
+      if (data.eaas) await assertSolarCompany(vendorId);
+      if (data.rentMonthly != null) await assertSolarCompany(vendorId, 'rent');
       const items = await resolveItems(vendorId, data.items);
       const extras = data.extras ?? [];
       if (data.eaas && !isSystemDeal(items)) throw new HttpError(400, 'INVALID_DEAL', 'Energy as a service needs a full system: panels, an inverter and a battery.', { fields: { items: 'Add panels, an inverter and a battery to offer energy as a service.' } });
@@ -135,7 +141,8 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
 
     async updateDeal(vendorId, id, data) {
       if (!(await dealsModel.findOwned(id, vendorId))) throw notFound('Deal');
-      if (data.eaas) await assertCompany(vendorId);
+      if (data.eaas) await assertSolarCompany(vendorId);
+      if (data.rentMonthly != null) await assertSolarCompany(vendorId, 'rent');
       const items = await resolveItems(vendorId, data.items);
       const extras = data.extras ?? [];
       if (data.eaas && !isSystemDeal(items)) throw new HttpError(400, 'INVALID_DEAL', 'Energy as a service needs a full system: panels, an inverter and a battery.', { fields: { items: 'Add panels, an inverter and a battery to offer energy as a service.' } });
@@ -171,7 +178,7 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
 
     // Shows a vendor what their EaaS terms would charge a home and a business, before they publish.
     async previewEaas(vendorId, { items, eaas }) {
-      await assertCompany(vendorId);
+      await assertSolarCompany(vendorId);
       const resolved = await resolveItems(vendorId, items);
       const terms = {
         components: componentsFromItems(resolved.map((i) => ({ ...i, batteryType: i.batteryType ?? null })), eaas.equipmentCost ?? null),
@@ -188,7 +195,7 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
       options: leaseOptions(data.buyPrice, { depositPct: data.lease.depositPct / 100, tenors: data.lease.tenors }),
     }),
 
-    eaasRules: async (vendorId) => (await assertCompany(vendorId), {
+    eaasRules: async (vendorId) => (await assertSolarCompany(vendorId), {
       annualReturn: EAAS_RULES.annualReturn,
       tenorMonths: EAAS_RULES.tenorMonths,
       platformFeePct: EAAS_RULES.platformFeePct,
@@ -197,8 +204,34 @@ export function createCatalogService({ productsModel, dealsModel, requestsModel,
 
     listRequests: (vendorId) => requestsModel.listForVendor(vendorId),
 
+    // The vendor agrees to sell: the customer gets a payment link (48 hours) and the sale becomes a normal order.
+    async acceptRequest(vendorId, id) {
+      const before = await requestsModel.findForNotice(id);
+      if (!before || before.vendorId !== vendorId) throw notFound('Request');
+      if (!planOn(before.plan)) throw new HttpError(409, 'NOT_PAYABLE', 'That payment plan is switched off right now.');
+      if (!['buy', 'lease', 'eaas', 'rent'].includes(before.plan)) throw new HttpError(409, 'NOT_PAYABLE', 'Payment links are not available for this request.');
+      if ((before.plan === 'eaas' || before.plan === 'rent') && !(await isSolarCompany(vendorId))) throw new HttpError(409, 'NOT_PAYABLE', 'Only solar companies can offer rent and Energy-as-a-Service.');
+      if (!(await requestsModel.acceptForVendor(id, vendorId, REQUEST_PAYMENT_HOURS))) {
+        throw new HttpError(409, 'NOT_PAYABLE', 'This request was already answered, or the customer cancelled it.');
+      }
+      const request = await requestsModel.findForNotice(id);
+      if (notifier) { try { await notifier.notify('request_accepted', { request }); } catch (err) { console.error(`[catalog] request notice failed: ${err.message}`); } }
+    },
+
+    async declineRequest(vendorId, id) {
+      const before = await requestsModel.findForNotice(id);
+      if (!before || before.vendorId !== vendorId) throw notFound('Request');
+      if (!(await requestsModel.declineForVendor(id, vendorId))) throw new HttpError(409, 'NOT_PAYABLE', 'This request can no longer be declined.');
+      if (notifier) { try { await notifier.notify('request_declined', { request: before }); } catch (err) { console.error(`[catalog] request notice failed: ${err.message}`); } }
+    },
+
     async setRequestStatus(vendorId, id, status) {
+      // The customer is told once, the first time the vendor picks the request up (not on repeat taps).
+      const before = notifier && requestsModel.findForNotice ? await requestsModel.findForNotice(id) : null;
       if (!(await requestsModel.setStatusForVendor(id, vendorId, status))) throw notFound('Request');
+      if (before && before.vendorId === vendorId && before.status === 'new' && status === 'contacted') {
+        try { await notifier.notify('request_contacted', { request: before }); } catch (err) { console.error(`[catalog] request notice failed: ${err.message}`); }
+      }
     },
   };
 }

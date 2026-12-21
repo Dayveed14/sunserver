@@ -11,10 +11,11 @@ const toOrder = (r) => ({
 
 const toVo = (r) => ({
   id: Number(r.id), orderId: Number(r.order_id), vendorId: Number(r.vendor_id), status: r.status,
-  subtotal: Number(r.subtotal), serviceCharge: Number(r.service_charge ?? 0), commission: Number(r.commission ?? 0), deliveryFee: Number(r.delivery_fee), distanceKm: Number(r.distance_km),
+  subtotal: Number(r.subtotal), serviceCharge: Number(r.service_charge ?? 0), commission: Number(r.commission ?? 0), deliveryFee: Number(r.delivery_fee), distanceKm: Number(r.distance_km), vehicle: r.delivery_vehicle ?? 'bike',
   promisedBy: r.promised_by, accepted_at: r.accepted_at, preparing_at: r.preparing_at, ready_at: r.ready_at,
   picked_up_at: r.picked_up_at, delivered_at: r.delivered_at, completed_at: r.completed_at,
   autoCompleted: Boolean(r.auto_completed), refundNeeded: Boolean(r.refund_needed), createdAt: r.created_at,
+  logisticsStatus: r.logistics_status ?? 'none', logisticsAmount: Number(r.logistics_amount ?? 0), logisticsPaidAt: r.logistics_paid_at ?? null,
 });
 
 const toItem = (r) => ({
@@ -57,14 +58,14 @@ export const ordersModel = {
       const id = await withTransaction(async (conn) => {
         const [res] = await conn.execute(
           `INSERT INTO orders (public_ref, customer_id, ship_name, ship_phone, ship_address, ship_state, ship_area,
-                               subtotal, service_charge, delivery_fee, total, idempotency_key)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [d.publicRef, d.customerId, d.ship.name, d.ship.phone, d.ship.address, d.ship.state, d.ship.area, d.subtotal, d.serviceCharge, d.deliveryFee, d.total, d.idempotencyKey]
+                               subtotal, service_charge, delivery_fee, total, idempotency_key, terms_version, terms_accepted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
+          [d.publicRef, d.customerId, d.ship.name, d.ship.phone, d.ship.address, d.ship.state, d.ship.area, d.subtotal, d.serviceCharge, d.deliveryFee, d.total, d.idempotencyKey, d.termsVersion ?? null]
         );
         for (const v of d.vendorOrders) {
           const [vr] = await conn.execute(
-            'INSERT INTO vendor_orders (order_id, vendor_id, subtotal, service_charge, commission, delivery_fee, distance_km) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [res.insertId, v.vendorId, v.subtotal, v.serviceCharge, v.commission, v.deliveryFee, v.distanceKm]
+            'INSERT INTO vendor_orders (order_id, vendor_id, subtotal, service_charge, commission, delivery_fee, distance_km, delivery_vehicle) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [res.insertId, v.vendorId, v.subtotal, v.serviceCharge, v.commission, v.deliveryFee, v.distanceKm, v.vehicle === 'car' ? 'car' : 'bike']
           );
           for (const it of v.items) {
             await conn.execute(
@@ -162,14 +163,20 @@ export const ordersModel = {
   },
 
   // One step for one vendor order. Returns false if it is no longer in a state that allows the step.
-  async transition(voId, { from, to, stamp, stampIfNull = [], set = {} }, at) {
+  async transition(voId, { from, to, stamp, stampIfNull = [], set = {}, setSql = {} }, at) {
     const sets = ['status = ?'];
     const params = [to];
     if (stamp) { sets.push(`${stamp} = ?`); params.push(at); }
     for (const c of stampIfNull) { sets.push(`${c} = COALESCE(${c}, ?)`); params.push(at); }
     for (const [c, v] of Object.entries(set)) { sets.push(`${c} = ?`); params.push(v); }
+    for (const [c, expr] of Object.entries(setSql)) sets.push(`${c} = ${expr}`);
     params.push(voId, ...from);
     const res = await query(`UPDATE vendor_orders SET ${sets.join(', ')} WHERE id = ? AND status IN (${from.map(() => '?').join(',')})`, params);
+    return res.affectedRows > 0;
+  },
+  // The admin paid the logistics partner for this order. Only an order that is owed can be marked, and only once.
+  async markLogisticsPaid(voId, at) {
+    const res = await query("UPDATE vendor_orders SET logistics_status = 'paid', logistics_paid_at = ? WHERE id = ? AND logistics_status = 'owed'", [at, voId]);
     return res.affectedRows > 0;
   },
   async flagRefund(voId) {
@@ -226,11 +233,12 @@ export const ordersModel = {
   },
 
   // For the admin: every paid order, newest first, with optional filters.
-  async listAll({ status, state, late, q } = {}) {
+  async listAll({ status, state, late, q, logistics } = {}) {
     const where = ["o.status = 'paid'"];
     const params = [];
     if (status) { where.push('vo.status = ?'); params.push(status); }
     if (state) { where.push('o.ship_state = ?'); params.push(state); }
+    if (logistics === 'owed' || logistics === 'paid') { where.push('vo.logistics_status = ?'); params.push(logistics); }
     if (late) where.push("vo.promised_by < UTC_TIMESTAMP() AND vo.status NOT IN ('delivered','completed','rejected','cancelled')");
     if (q) { where.push('(o.public_ref LIKE ? OR o.ship_name LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
     const rows = await query(
@@ -261,7 +269,10 @@ export const ordersModel = {
          SUM(status IN ('delivered','completed') AND delivered_at <= promised_by) AS on_time,
          SUM(status IN ('delivered','completed') AND delivered_at > promised_by) AS late_delivered,
          COALESCE(SUM(CASE WHEN status NOT IN ('rejected','cancelled') THEN service_charge + commission ELSE 0 END), 0) AS platform_revenue,
-         COALESCE(SUM(CASE WHEN status IN ('delivered','completed') THEN service_charge + commission ELSE 0 END), 0) AS platform_revenue_delivered
+         COALESCE(SUM(CASE WHEN status IN ('delivered','completed') THEN service_charge + commission ELSE 0 END), 0) AS platform_revenue_delivered,
+         COALESCE(SUM(CASE WHEN logistics_status = 'owed' THEN logistics_amount END), 0) AS logistics_owed,
+         COALESCE(SUM(logistics_status = 'owed'), 0) AS logistics_owed_orders,
+         COALESCE(SUM(CASE WHEN logistics_status = 'paid' THEN logistics_amount END), 0) AS logistics_paid
        FROM vendor_orders WHERE order_id IN (SELECT id FROM orders WHERE status = 'paid')`
     );
     return Object.fromEntries(Object.entries({ orders: t.orders, gmv: t.gmv, ...s }).map(([k, v]) => [k, Number(v ?? 0)]));

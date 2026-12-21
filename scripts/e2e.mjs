@@ -178,8 +178,19 @@ assert.equal(q.status, 200, JSON.stringify(q.body));
 assert.equal(q.body.quote.subtotal, 200000);
 assert.equal(q.body.quote.serviceCharge, 20000); // 10% service charge added for the customer
 assert.equal(q.body.quote.total, 200000 + 20000 + q.body.quote.deliveryFee);
+// Bike or car: a panel is bulky (car); a small meter is light (bike). Same vendor, same address, so only the vehicle differs.
+const meterP = await vendor('POST', '/vendor/products', { category: 'meter', name: 'Smart meter', price: 30000, inStock: true, status: 'active' });
+assert.equal(meterP.status, 201, JSON.stringify(meterP.body));
+const bikeQ = await buyer('POST', '/checkout/quote', { items: [{ kind: 'product', id: meterP.body.product.id, qty: 1 }] });
+assert.equal(bikeQ.status, 200, JSON.stringify(bikeQ.body));
+assert.deepEqual(bikeQ.body.quote.delivery.vehicles, ['bike']); assert.deepEqual(q.body.quote.delivery.vehicles, ['car']);
+assert.ok(q.body.quote.deliveryFee > bikeQ.body.quote.deliveryFee, 'the car costs more than the bike for the same trip');
+const mixQ = await buyer('POST', '/checkout/quote', { items: [{ kind: 'product', id: meterP.body.product.id, qty: 1 }, { kind: 'product', id: pid, qty: 1 }] });
+assert.deepEqual(mixQ.body.quote.delivery.vehicles, ['car'], 'one bulky item makes the whole vendor trip a car');
+assert.equal(mixQ.body.quote.deliveryFee, q.body.quote.deliveryFee, 'same vendor, same trip: one car fee however many items');
+step(`delivery by vehicle: a meter goes by bike (₦${bikeQ.body.quote.deliveryFee}), a panel by car (₦${q.body.quote.deliveryFee}), a mixed cart is one car trip`);
 const key = crypto.randomBytes(12).toString('hex');
-const [c1, c2, c3] = await Promise.all([1, 2, 3].map(() => buyer('POST', '/checkout', { items }, { 'Idempotency-Key': key })));
+const [c1, c2, c3] = await Promise.all([1, 2, 3].map(() => buyer('POST', '/checkout', { items, termsVersion: '2026-12-20' }, { 'Idempotency-Key': key })));
 for (const c of [c1, c2, c3]) assert.ok(c.status === 201 || c.status === 200, JSON.stringify(c.body));
 assert.equal(new Set([c1, c2, c3].map((c) => c.body.order.ref)).size, 1);
 const ref = c1.body.order.ref;
@@ -224,9 +235,144 @@ assert.equal((await buyer('POST', `/orders/${ref}/received/${vo.id}`)).status, 2
 assert.equal((await buyer('GET', `/orders/${ref}`)).body.order.vendorOrders[0].status, 'completed');
 step('accept → prepare → ready → picked up → delivered → received, with rider emails');
 
+// in-app notifications (the bell): the same events as the emails, each to the right person only
+{
+  const vendorBell = (await vendor('GET', '/notifications?limit=50')).body;
+  const newOrder = vendorBell.items.find((i) => i.kind === 'new_order' && i.body.includes(ref));
+  assert.ok(newOrder, 'the vendor was alerted about the new order');
+  assert.equal(newOrder.link, '/app/orders'); assert.equal(newOrder.read, false);
+  assert.ok(vendorBell.unread >= 1);
+  const buyerBell = (await buyer('GET', '/notifications?limit=50')).body;
+  const kinds = buyerBell.items.map((i) => i.kind);
+  for (const k of ['payment_confirmed', 'accepted', 'preparing', 'ready', 'picked_up', 'delivered']) assert.ok(kinds.includes(k), `customer was told: ${k} (got ${kinds})`);
+  assert.ok(buyerBell.items.every((i) => !JSON.stringify(i).includes('/dispatch') && !JSON.stringify(i).includes('rider@example.test')), 'the rider link never reaches a bell');
+  assert.ok(buyerBell.items.find((i) => i.kind === 'accepted').link === `/app/orders/${ref}`);
+  const ids = buyerBell.items.map((i) => i.id); assert.deepEqual(ids, [...ids].sort((a, b) => b - a), 'newest first');
+  const adminBell = (await admin('GET', '/notifications?limit=50')).body;
+  assert.ok(adminBell.items.some((i) => i.title.includes(ref)), 'the admin copy reached the admin bell');
+  // "after" returns only newer alerts; reading changes only my own
+  assert.equal((await buyer('GET', `/notifications?after=${ids[0]}`)).body.items.length, 0);
+  const before = (await vendor('GET', '/notifications')).body.unread;
+  assert.equal((await buyer('POST', `/notifications/${newOrder.id}/read`, {})).body.changed, false, "a customer cannot mark the vendor's alert");
+  assert.equal((await vendor('GET', '/notifications')).body.unread, before);
+  assert.equal((await vendor('POST', `/notifications/${newOrder.id}/read`, {})).body.changed, true);
+  assert.equal((await vendor('POST', `/notifications/${newOrder.id}/read`, {})).body.changed, false);
+  assert.equal((await vendor('GET', '/notifications?unread=1&limit=50')).body.items.some((i) => i.id === newOrder.id), false);
+  assert.equal((await buyer('POST', '/notifications/read-all', {})).body.unread, 0);
+  assert.equal((await buyer('GET', '/notifications')).body.unread, 0);
+  assert.equal((await vendor('GET', '/notifications')).body.unread, before - 1, "one person's read-all leaves everyone else alone");
+  assert.equal((await client()('GET', '/notifications')).status, 401, 'visitors cannot read alerts');
+  assert.equal((await buyer('GET', '/notifications?limit=1000')).status, 400);
+  assert.equal((await buyer('POST', '/notifications/abc/read', {})).status, 404);
+  step('bell: vendor, customer and admin each got their own alerts for the order; newest first; no rider links; reading and "mark all" touch only your own; visitors refused');
+}
+
+// the logistics partner is paid per delivered order: owed on delivery, paid once, seen only by the admin
+{
+  const row = (await admin('GET', '/admin/orders')).body.orders.find((o) => o.ref === ref);
+  assert.equal(row.logistics.status, 'owed'); assert.equal(row.logistics.amount, row.deliveryFee); assert.ok(row.deliveryFee > 0);
+  const before = (await admin('GET', '/admin/orders/stats')).body.stats;
+  assert.ok(before.logistics_owed >= row.deliveryFee);
+  assert.ok((await admin('GET', '/admin/orders?logistics=owed')).body.orders.some((o) => o.ref === ref));
+  assert.equal((await admin('GET', '/admin/orders?logistics=paid')).body.orders.some((o) => o.ref === ref), false);
+  assert.ok(!JSON.stringify((await vendor('GET', '/vendor/orders')).body).includes('logistics'), 'the vendor never sees the logistics ledger');
+  assert.ok(!JSON.stringify((await buyer('GET', `/orders/${ref}`)).body).includes('logistics'), 'the customer never sees it either');
+  assert.equal((await vendor('POST', `/admin/orders/${vo.id}/logistics-paid`, {})).status, 403);
+  assert.equal((await buyer('POST', `/admin/orders/${vo.id}/logistics-paid`, {})).status, 403);
+  assert.equal((await admin('POST', '/admin/orders/99999999/logistics-paid', {})).status, 404);
+  const taps = await Promise.all(Array.from({ length: 8 }, () => admin('POST', `/admin/orders/${vo.id}/logistics-paid`, { note: 'GTB 0042' })));
+  assert.equal(taps.filter((t) => t.status === 200).length, 1, `paid ${taps.filter((t) => t.status === 200).length} times: ${taps.map((t) => t.status)}`);
+  assert.equal(taps.filter((t) => t.status === 404).length, 7);
+  const after = (await admin('GET', '/admin/orders/stats')).body.stats;
+  assert.equal(after.logistics_paid - before.logistics_paid, row.deliveryFee); assert.equal(before.logistics_owed - after.logistics_owed, row.deliveryFee);
+  const paid = (await admin('GET', '/admin/orders?logistics=paid')).body.orders.find((o) => o.ref === ref);
+  assert.equal(paid.logistics.status, 'paid'); assert.ok(paid.logistics.paidAt);
+  const history = (await admin('GET', `/admin/orders/ref/${ref}/events`)).body.events.filter((e) => e.type === 'logistics_paid');
+  assert.equal(history.length, 1); assert.equal(history[0].note, 'GTB 0042');
+  step(`logistics: ₦${row.deliveryFee} owed when delivered; 8 simultaneous "paid" taps recorded once with the bank reference; totals moved by exactly that amount; vendor, customer and other roles cannot see or use it`);
+}
+
+// quote requests: the customer is told when the vendor picks it up (once); the vendor is told when the customer cancels
+{
+  const [{ id: vid }] = await query("SELECT id FROM users WHERE email = ?", [vEmail]);
+  const [{ id: cid }] = await query("SELECT id FROM users WHERE email = ?", [cEmail]);
+  const made = await query("INSERT INTO quote_requests (customer_id, vendor_id, kind, plan, upfront_price, summary_json) VALUES (?, ?, 'diy', 'buy', 250000, '{}')", [cid, vid]);
+  const rid = Number(made.insertId);
+  const countKind = async (api, kind) => (await api('GET', '/notifications?limit=50')).body.items.filter((i) => i.kind === kind).length;
+  const c0 = await countKind(buyer, 'request_contacted'), v0 = await countKind(vendor, 'request_cancelled');
+  assert.equal((await buyer('PATCH', `/vendor/requests/${rid}/status`, { status: 'contacted' })).status, 403, 'a customer cannot change a request status');
+  assert.equal((await vendor('PATCH', `/vendor/requests/${rid}/status`, { status: 'contacted' })).status, 204);
+  assert.equal((await vendor('PATCH', `/vendor/requests/${rid}/status`, { status: 'contacted' })).status, 204);
+  assert.equal((await vendor('PATCH', `/vendor/requests/${rid}/status`, { status: 'won' })).status, 204);
+  assert.equal(await countKind(buyer, 'request_contacted') - c0, 1, 'the customer is told once');
+  const told = (await buyer('GET', '/notifications?limit=50')).body.items.find((i) => i.kind === 'request_contacted');
+  assert.equal(told.title, 'A vendor has picked up your request'); assert.equal(told.link, '/app');
+  const made2 = await query("INSERT INTO quote_requests (customer_id, vendor_id, kind, plan, upfront_price, summary_json) VALUES (?, ?, 'diy', 'buy', 90000, '{}')", [cid, vid]);
+  assert.equal((await buyer('POST', `/offers/requests/${made2.insertId}/cancel`, {})).status, 204);
+  assert.equal((await buyer('POST', `/offers/requests/${made2.insertId}/cancel`, {})).status, 404);
+  assert.equal(await countKind(vendor, 'request_cancelled') - v0, 1, 'the vendor is told once');
+  const sent = (await vendor('GET', '/notifications?limit=50')).body.items.find((i) => i.kind === 'request_cancelled');
+  assert.equal(sent.link, '/app/requests');
+  step('quote requests: customer alerted once when the vendor marks contacted (not for won/lost/repeats); vendor alerted once when the customer cancels; wrong role refused');
+}
+
+// vendor accepts a quote request -> customer pays it as a normal order (terms required, one order, expiry honoured)
+{
+  const [{ id: vid }] = await query("SELECT id FROM users WHERE email = ?", [vEmail]);
+  const [{ id: cid }] = await query("SELECT id FROM users WHERE email = ?", [cEmail]);
+  const lines = JSON.stringify({ lines: [{ productId: pid, qty: 1 }] });
+  const mk = async (plan = 'buy') => Number((await query("INSERT INTO quote_requests (customer_id, vendor_id, kind, plan, upfront_price, summary_json) VALUES (?, ?, 'diy', ?, 100000, ?)", [cid, vid, plan, lines])).insertId);
+  const rid = await mk();
+  const mine = async (id) => (await buyer('GET', '/offers/requests')).body.requests.find((r) => r.id === id);
+  // nothing to pay until the vendor accepts; a customer cannot accept for the vendor
+  assert.equal((await buyer('POST', `/offers/requests/${rid}/pay`, { termsVersion: '2026-12-20' })).status, 409);
+  assert.equal((await buyer('POST', `/vendor/requests/${rid}/accept`)).status, 403);
+  { const { FEE_RULES } = await import('../src/utils/fees.js'); FEE_RULES.rentEnabled = 0; assert.equal((await vendor('POST', `/vendor/requests/${await mk('rent')}/accept`)).status, 409, 'rent switched off: no payment link'); FEE_RULES.rentEnabled = 1; }
+  const a = await Promise.all([1, 2, 3].map(() => vendor('POST', `/vendor/requests/${rid}/accept`)));
+  assert.deepEqual(a.map((r) => r.status).sort(), [204, 409, 409], 'accepting is once-only even when tapped together');
+  const acc = await mine(rid);
+  assert.equal(acc.status, 'accepted'); assert.ok(acc.expiresInMinutes > 2800 && acc.expiresInMinutes <= 2880, `48h window, got ${acc.expiresInMinutes}`);
+  const inbox = (await buyer('GET', '/notifications?limit=50')).body.items.find((i) => i.kind === 'request_accepted');
+  assert.ok(inbox && inbox.link === `/app/requests/${rid}/pay`);
+  // the price shown includes the service charge and delivery fee
+  const qq = await buyer('POST', `/offers/requests/${rid}/quote`, {});
+  assert.equal(qq.status, 200, JSON.stringify(qq.body)); assert.equal(qq.body.quote.subtotal, 100000); assert.ok(qq.body.quote.deliveryFee > 0 && qq.body.quote.total > 100000);
+  // terms are required
+  const noTerms = await buyer('POST', `/offers/requests/${rid}/pay`, {});
+  assert.equal(noTerms.status, 400); assert.equal(noTerms.body.error.code, 'TERMS_REQUIRED');
+  // simultaneous taps: one order
+  const taps = await Promise.all([1, 2, 3, 4].map(() => buyer('POST', `/offers/requests/${rid}/pay`, { termsVersion: '2026-12-20' })));
+  assert.ok(taps.every((t) => t.status === 201 || t.status === 200), JSON.stringify(taps.map((t) => t.body)));
+  assert.equal(new Set(taps.map((t) => t.body.order.ref)).size, 1);
+  const orderRef = taps[0].body.order.ref;
+  assert.equal(Number((await query("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND idempotency_key LIKE ?", [cid, `request-${rid}-%`]))[0].n), 1);
+  const [ord] = await query('SELECT terms_version, terms_accepted_at FROM orders WHERE public_ref = ?', [orderRef]);
+  assert.equal(ord.terms_version, '2026-12-20'); assert.ok(ord.terms_accepted_at);
+  assert.equal((await mine(rid)).status, 'accepted', 'still waiting for payment');
+  // pay it
+  const payRes = await buyer('POST', '/checkout/mock-pay', { reference: taps[0].body.payment.reference });
+  assert.equal(payRes.body.status, 'paid');
+  const done = await mine(rid); assert.equal(done.status, 'paid'); assert.equal(done.orderRef, orderRef);
+  assert.equal((await vendor('GET', '/vendor/requests')).body.requests.find((r) => r.id === rid).status, 'paid');
+  assert.equal((await vendor('GET', '/vendor/orders')).body.orders.some((o) => o.ref === orderRef), true, 'the vendor sees it as an order to accept');
+  assert.equal((await buyer('POST', `/offers/requests/${rid}/pay`, { termsVersion: '2026-12-20' })).status, 409, 'cannot pay twice');
+  assert.equal((await buyer('POST', `/offers/requests/${rid}/cancel`)).status, 404, 'a paid request cannot be cancelled');
+  // expiry and decline
+  const rid2 = await mk(); await vendor('POST', `/vendor/requests/${rid2}/accept`);
+  await query("UPDATE quote_requests SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id = ?", [rid2]);
+  assert.equal((await mine(rid2)).status, 'expired');
+  const exp = await buyer('POST', `/offers/requests/${rid2}/pay`, { termsVersion: '2026-12-20' });
+  assert.equal(exp.status, 410); assert.equal(exp.body.error.code, 'LINK_EXPIRED');
+  const rid3 = await mk();
+  assert.equal((await vendor('POST', `/vendor/requests/${rid3}/decline`)).status, 204);
+  assert.equal((await mine(rid3)).status, 'declined');
+  assert.equal((await buyer('POST', `/offers/requests/${rid3}/pay`, { termsVersion: '2026-12-20' })).status, 409);
+  step('request to order: accepted once, price with delivery, terms required, 4 taps = 1 order, paid -> vendor order, no double pay, expiry and decline honoured');
+}
+
 // auto-receive after 12h
 const key2 = crypto.randomBytes(12).toString('hex');
-const c = await buyer('POST', '/checkout', { items: [{ kind: 'product', id: pid, qty: 1 }] }, { 'Idempotency-Key': key2 });
+const c = await buyer('POST', '/checkout', { items: [{ kind: 'product', id: pid, qty: 1 }], termsVersion: '2026-12-20' }, { 'Idempotency-Key': key2 });
 await buyer('POST', '/checkout/mock-pay', { reference: c.body.payment.reference });
 const vo2 = (await vendor('GET', '/vendor/orders?status=placed')).body.orders[0];
 await vendor('POST', `/vendor/orders/${vo2.id}/accept`, {});
@@ -242,7 +388,7 @@ step('a delivered order nobody confirmed was marked received after 12 hours');
 
 // real webhook signature check against the real database
 const secret = 'sk_test_e2e';
-const c4 = await buyer('POST', '/checkout', { items: [{ kind: 'product', id: pid, qty: 1 }] }, { 'Idempotency-Key': crypto.randomBytes(12).toString('hex') });
+const c4 = await buyer('POST', '/checkout', { items: [{ kind: 'product', id: pid, qty: 1 }], termsVersion: '2026-12-20' }, { 'Idempotency-Key': crypto.randomBytes(12).toString('hex') });
 const hookApp = express();
 hookApp.post('/hook', express.raw({ type: '*/*' }), createWebhookHandler({ service: ordersService, secretKey: secret }));
 const hook = http.createServer(hookApp);
@@ -332,7 +478,7 @@ step(`admin stats: ${stats.orders} paid orders, ₦${stats.gmv} sales`);
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
   const pdf = Buffer.from('%PDF-1.4\n% test document\n');
   const seller = await signUp('vendor', 'Plain Seller', `e2e-seller-${stamp}@example.test`, { vendorType: 'seller', unverified: true });
-  const company = await signUp('vendor', 'Big Company', `e2e-company-${stamp}@example.test`, { vendorType: 'company', unverified: true });
+  const company = await signUp('solar_company', 'Big Company', `e2e-company-${stamp}@example.test`, { unverified: true });
 
   const st0 = await seller('GET', '/vendor/verification');
   assert.equal(st0.status, 200);
@@ -370,7 +516,7 @@ step(`admin stats: ${stats.orders} paid orders, ₦${stats.gmv} sales`);
 
   // admin review
   const [sRow] = await query("SELECT id FROM users WHERE email = ? AND role = 'vendor'", [`e2e-seller-${stamp}@example.test`]);
-  const [cRow] = await query("SELECT id FROM users WHERE email = ? AND role = 'vendor'", [`e2e-company-${stamp}@example.test`]);
+  const [cRow] = await query("SELECT id FROM users WHERE email = ? AND role = 'solar_company'", [`e2e-company-${stamp}@example.test`]);
   const rev = await admin('GET', `/admin/vendors/${sRow.id}/review`);
   assert.equal(rev.status, 200);
   assert.equal(rev.body.documents.length, 1);
@@ -390,9 +536,23 @@ step(`admin stats: ${stats.orders} paid orders, ₦${stats.gmv} sales`);
   const eaasBody = { items: [{ kind: 'product', id: okProd.body.product.id, qty: 1 }], eaas: { tenorMonths: 36, annualReturnPct: 18, installationCost: 50000, installationMode: 'included' } };
   const eaasTry = await seller('POST', '/vendor/eaas-preview', eaasBody);
   assert.equal(eaasTry.status === 403 || eaasTry.status === 400, true);
-  if (eaasTry.status === 403) assert.equal(eaasTry.body.error.code, 'EAAS_COMPANY_ONLY');
+  if (eaasTry.status === 403) assert.equal(eaasTry.body.error.code, 'SOLAR_COMPANY_ONLY');
   assert.equal((await company('GET', '/vendor/eaas-rules')).status, 200);
-  step('a seller cannot use Energy-as-a-Service; a company can');
+  const rentTry = await seller('POST', '/vendor/deals', { title: 'Rent try', items: [{ productId: okProd.body.product.id, qty: 1 }], rentMonthly: 100000, status: 'draft' });
+  assert.equal(rentTry.status, 403, JSON.stringify(rentTry.body)); assert.equal(rentTry.body.error.code, 'SOLAR_COMPANY_ONLY');
+  step('a vendor cannot offer Energy-as-a-Service or rent; a solar company can');
+
+  // a solar company is one account with both sides: approving it approves its installer side, and it is not in the person-installer queue
+  const [sc] = await query("SELECT vp.verification_status AS v, ip.verification_status AS i FROM users u JOIN vendor_profiles vp ON vp.user_id = u.id JOIN installer_profiles ip ON ip.user_id = u.id WHERE u.id = ?", [cRow.id]);
+  assert.deepEqual([sc.v, sc.i], ['verified', 'verified'], 'one approval covers selling and installing');
+  assert.equal((await company('GET', '/installer/jobs')).status, 200, 'a solar company can see install jobs');
+  assert.equal((await company('GET', '/vendor/products')).status, 200, 'and sell');
+  assert.equal((await seller('GET', '/installer/jobs')).status, 403, 'a plain vendor cannot install');
+  const instQueue = await admin('GET', '/admin/installers');
+  assert.ok(!JSON.stringify(instQueue.body).includes(String(cRow.id) + '"') || !instQueue.body.installers?.some((i) => i.userId === Number(cRow.id)), 'a solar company is not in the person-installer queue');
+  const scList = await admin('GET', '/admin/vendors');
+  assert.ok(scList.body.vendors.find((v) => v.userId === Number(cRow.id))?.role === 'solar_company', 'the vendor list tells the admin which accounts are solar companies');
+  step('a solar company: one approval, sells and installs, listed once for the admin');
 
   // installers: registration (details, skills check, two references, optional files), admin checks references, then decides
   const inst = await signUp('installer', 'Ife Installer', `e2e-inst-${stamp}@example.test`);

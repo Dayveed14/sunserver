@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DELIVERY_RULES, buildFeeMatrix, feeForDistance, haversineKm, quoteTrip, roadDistanceKm } from '../src/utils/delivery.js';
+import { DELIVERY_RULES, buildFeeMatrix, feeForDistance, haversineKm, quoteTrip, roadDistanceKm, vehicleFor } from '../src/utils/delivery.js';
 import { SLA_RULES, addWorkingMinutes, autoReceiveAt, estimateDelivery, formatLagos, latestOf, nextOpen } from '../src/utils/sla.js';
 import { areasOf, findArea } from '../src/utils/areas.js';
 
@@ -184,5 +184,37 @@ describe('vendor delivery prices', () => {
     const svc = createFeesService({ model: m.model });
     assert.equal(await svc.recomputeAll(), 2);
     assert.ok(m.rows.has(1) && m.rows.has(2));
+  });
+});
+
+describe('bike or car', () => {
+  it('a few small, light things go by bike', () => {
+    const r = vehicleFor([{ category: 'meter', qty: 2 }, { category: 'controller', qty: 1 }, { category: 'cable', qty: 1 }]);
+    assert.equal(r.vehicle, 'bike');
+    assert.equal(r.kg, 12);
+  });
+  it('anything bulky goes by car, however light', () => {
+    for (const category of ['panel', 'mounting', 'generator', 'streetlight', 'kit', 'pump']) assert.equal(vehicleFor([{ category, qty: 1 }]).vehicle, 'car', category);
+  });
+  it('a heavy load goes by car; the limit is the setting', () => {
+    assert.equal(vehicleFor([{ category: 'battery', qty: 1 }]).vehicle, 'car'); // 40 kg > 25 kg
+    assert.equal(vehicleFor([{ category: 'inverter', qty: 1 }]).vehicle, 'bike'); // 15 kg
+    assert.equal(vehicleFor([{ category: 'inverter', qty: 2 }]).vehicle, 'car'); // 30 kg
+    assert.equal(vehicleFor([{ category: 'inverter', qty: 2 }], { ...DELIVERY_RULES, bikeMaxKg: 40 }).vehicle, 'bike');
+  });
+  it('an unknown type counts as 10 kg, and an empty load as a bike', () => {
+    assert.equal(vehicleFor([{ category: 'mystery', qty: 3 }]).vehicle, 'car');
+    assert.equal(vehicleFor([]).vehicle, 'bike');
+  });
+  it('a car costs more than a bike for the same distance, with its own floor and ceiling', () => {
+    for (const km of [2, 10, 40]) assert.ok(feeForDistance(km, DELIVERY_RULES, 'car') > feeForDistance(km, DELIVERY_RULES, 'bike'), `${km} km`);
+    assert.equal(feeForDistance(0.1, DELIVERY_RULES, 'car'), DELIVERY_RULES.carMinFee);
+    assert.equal(feeForDistance(100000, DELIVERY_RULES, 'car'), DELIVERY_RULES.carMaxFee);
+    assert.equal(feeForDistance(10), feeForDistance(10, DELIVERY_RULES, 'bike'));
+  });
+  it('quoteTrip prices the chosen vehicle', () => {
+    const trip = (vehicle) => quoteTrip({ from: { state: 'lagos', areaId: 'victoria-island' }, to: { state: 'lagos', areaId: 'ikeja' }, vehicle });
+    assert.ok(trip('car').fee > trip('bike').fee);
+    assert.equal(trip('car').distanceKm, trip('bike').distanceKm);
   });
 });

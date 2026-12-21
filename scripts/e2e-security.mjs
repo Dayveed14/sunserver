@@ -195,7 +195,7 @@ assert.equal((await vendorB('POST', '/vendor/products', { ...ownB, galleryIds: [
 step("vendor B cannot edit, archive, pause or re-use vendor A's products and deals, and A's data is unchanged");
 
 // customer A buys; customer B tries to read / confirm A's order
-const co = await custA('POST', '/checkout', { items: [{ kind: 'product', id: panelA, qty: 1 }] }, { 'Idempotency-Key': crypto.randomBytes(12).toString('hex') });
+const co = await custA('POST', '/checkout', { items: [{ kind: 'product', id: panelA, qty: 1 }], termsVersion: '2026-12-20' }, { 'Idempotency-Key': crypto.randomBytes(12).toString('hex') });
 assert.ok([200, 201].includes(co.status), JSON.stringify(co.body));
 const ref = co.body.order.ref;
 notMine(await custB('GET', `/orders/${ref}`), 'customer B reads A order');
@@ -436,7 +436,7 @@ assert.ok(bodyless.status < 500, 'malformed webhook body must not crash the serv
 
 // verify route (what the customer's browser triggers after paying): trusts Paystack's answer, not the browser's
 const verifyOrder = async (api, label) => {
-  const c = await api('POST', '/checkout', { items: [{ kind: 'product', id: panelA, qty: 1 }] }, { 'Idempotency-Key': crypto.randomBytes(12).toString('hex') });
+  const c = await api('POST', '/checkout', { items: [{ kind: 'product', id: panelA, qty: 1 }], termsVersion: '2026-12-20' }, { 'Idempotency-Key': crypto.randomBytes(12).toString('hex') });
   assert.ok([200, 201].includes(c.status), `${label}: ${JSON.stringify(c.body)}`);
   const [row] = await query('SELECT p.reference, ROUND(p.amount * 100) AS amount_kobo, o.public_ref FROM payments p JOIN orders o ON o.id = p.order_id WHERE o.public_ref = ?', [c.body.order.ref]);
   return row;

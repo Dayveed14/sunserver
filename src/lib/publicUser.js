@@ -12,6 +12,7 @@ export function toPublicUser(user) {
     emailVerified: Boolean(user.email_verified_at),
     // Vendors and installers must be approved by the admin before they can work. Customers need nothing beyond their email.
     ...(user.role === 'vendor' ? { vendorType: user.vendor_type ?? 'seller', verification: user.vendor_verification ?? 'pending', verificationNote: user.vendor_note ?? null } : {}),
+    ...(user.role === 'solar_company' ? { vendorType: 'company', verification: user.vendor_verification ?? 'pending', verificationNote: user.vendor_note ?? null } : {}),
     ...(user.role === 'installer' ? { verification: user.installer_verification ?? 'pending', verificationNote: user.installer_note ?? null, quizSubmitted: Boolean(user.installer_quiz_at) } : {}),
     address: user.address_line
       ? {

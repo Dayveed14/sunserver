@@ -9,6 +9,21 @@ export const FEE_RULES = {
   vendorSubscriptionSeller: 0, // naira per month for sellers; 0 = no subscription (the admin switches it on in Pricing & rules)
   vendorSubscriptionCompany: 0, // naira per month for companies
   subscriptionGraceDays: 7, // days after the paid-up date before listings are hidden
+  // Monthly lease plans (pay small small). Every figure can be changed on the admin Pricing & rules page.
+  leaseEnabled: 1, // 1 = customers can ask for lease plans, 0 = hidden everywhere (plans already running carry on)
+  rentEnabled: 1, // 1 = rent plans are offered, 0 = hidden
+  leaseCommissionPct: 0.1, // held back from the vendor on every lease payment (so on the total contract value)
+  leaseFirstDueDays: 30, // the first monthly payment is due this many days after delivery
+  leaseGraceDays: 7, // days after a due date before the late fee is added
+  leaseLateFeePct: 0.05, // one-time late fee, as a share of the missed instalment
+  leaseDefaultDays: 30, // days overdue before the plan is in default
+
+  // Energy as a service and rent: the supplier owns the equipment, the supply is switched off the day after a missed payment,
+  // and after `contractRecoveryDays` unpaid the equipment may be collected (companies) or the supply disconnected (plazas).
+  eaasEnabled: 1, // 1 = on, 0 = hidden everywhere (contracts already running carry on)
+  rentCommissionPct: 0.1, // held back from the vendor on every rent payment
+  contractPowerCutDays: 1, // power goes off this many days after a due date that was not paid
+  contractRecoveryDays: 7, // days overdue before recovery (also when the one-time late fee is added)
   customerServicePct: 0.1, // added to the customer's items
   vendorCommissionPct: 0.1, // taken from the vendor's items
 };

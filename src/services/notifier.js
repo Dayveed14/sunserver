@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { STATUS_LABEL } from '../utils/lifecycle.js';
 import { formatLagos } from '../utils/sla.js';
 import { findArea, stateName } from '../utils/areas.js';
@@ -7,11 +8,36 @@ const place = (state, areaId, line) => `${line ? `${line}, ` : ''}${findArea(sta
 
 // Turns order events into emails: to the customer, the vendor, the logistics partner, and a copy to the admin.
 // A failed email never blocks an order, so every send is caught and logged.
-export function createNotifier({ mailer, config, tokens, now = () => new Date() }) {
+export function createNotifier({ mailer, config, tokens, now = () => new Date(), inbox = null }) {
   const { logisticsEmail, adminEmail, appUrl } = config;
   const link = (path) => `${appUrl.replace(/\/$/, '')}${path}`;
 
-  async function send(to, message) {
+  // Which event is being handled, so each in-app alert knows its kind without every handler passing it along.
+  const running = new AsyncLocalStorage();
+
+  // The same message, put in the person's bell (and the pop-up in the corner). Never throws, never blocks the email.
+  // The logistics partner has no account, so only their email goes out; the admin copy reaches every admin account.
+  // `audience` says who the alert is for: 'person' (the account with that email), 'admins' (every admin account), or 'none'.
+  // It is chosen by which helper sent the message, never by comparing addresses: a vendor who happens to use the admin
+  // email must still get their own alert in their own bell.
+  async function alert(to, message, audience = 'person') {
+    if (!inbox || audience === 'none' || (audience === 'person' && typeof to !== 'string')) return;
+    const kind = running.getStore()?.type ?? 'info';
+    const url = message.button?.url ?? '';
+    const base = appUrl.replace(/\/$/, '');
+    const path = url.startsWith(base) && !url.includes('/dispatch') ? url.slice(base.length) : null;
+    const payload = { kind, title: message.heading ?? message.subject, body: (message.lines ?? []).slice(0, 2).join(' '), link: path };
+    try {
+      if (audience === 'admins') await inbox.deliverToAdmins(payload);
+      else await inbox.deliverToEmail(to, payload);
+    } catch (err) {
+      console.error(`[notify] could not add the in-app alert for ${to}: ${err.message}`);
+    }
+  }
+
+  async function send(to, message, audience = 'person') {
+    if (audience !== 'admins' && (!to || (Array.isArray(to) && to.length === 0))) return;
+    await alert(to, message, audience); // admins' bells do not depend on the admin email being set
     if (!to || (Array.isArray(to) && to.length === 0)) return;
     try {
       await mailer.sendNotification({ to, ...message });
@@ -19,6 +45,13 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
       console.error(`[notify] could not email ${Array.isArray(to) ? to.join(',') : to}: ${err.message}`);
     }
   }
+
+  // The admin's copy: email to the admin address, and a bell alert for every admin account.
+  const sendAdmin = (message) => send(adminEmail, message, 'admins');
+  // The logistics partner has no account: email only.
+  const sendLogistics = (message) => send(logisticsEmail, message, 'none');
+
+  const W = (plan) => ({ lease: 'lease plan', eaas: 'energy service contract', rent: 'rental' }[plan.kind ?? 'lease']);
 
   const itemsText = (items) => items.map((i) => `${i.qty} × ${i.name}`).join(', ');
   const when = (iso) => (iso ? formatLagos(new Date(iso).toISOString(), now()) : 'soon');
@@ -42,7 +75,7 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
   async function dispatchRequest(ctx, heading, extra) {
     const d = describe(ctx);
     const { vo } = ctx;
-    await send(logisticsEmail, {
+    await sendLogistics({
       subject: `${heading} · ${d.ref}`,
       heading,
       lines: [
@@ -50,6 +83,7 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         `Pick up from: ${d.from}`,
         `Deliver to: ${d.to}. Contact ${ctx.order.shipName}, ${ctx.order.shipPhone}.`,
         `Items: ${d.shortItems}.`,
+        `Vehicle needed: ${vo.vehicle === 'car' ? 'CAR (heavy or bulky load)' : 'bike'}.`,
         `Delivery promised by: ${d.promised}.`,
         ...extra,
       ],
@@ -61,6 +95,8 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
   const handlers = {
     // Payment is confirmed: the customer is told, and the admin gets a copy. Each vendor is told of their own part.
     async payment_confirmed({ order, parts, customer }) {
+      // Vendors first: their bell alert and email must never wait behind (or be lost to) the customer's and admin's emails.
+      for (const p of parts) await running.run({ type: 'new_order' }, () => handlers.new_order(p));
       await send(customer.email, {
         subject: `Payment confirmed · ${order.publicRef}`,
         heading: 'Payment confirmed',
@@ -70,12 +106,11 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         ],
         button: { label: 'Track your order', url: link(`/app/orders/${order.publicRef}`) },
       });
-      await send(adminEmail, {
+      await sendAdmin({
         subject: `Paid order ${order.publicRef} · ${naira(order.total)}`,
         heading: `New paid order ${order.publicRef}`,
         lines: [`${customer.fullName} paid ${naira(order.total)} (items ${naira(order.subtotal)}, service charge ${naira(order.serviceCharge ?? 0)}, delivery ${naira(order.deliveryFee)}).`, `${parts.length} vendor(s) involved.`],
       });
-      for (const p of parts) await handlers.new_order(p);
     },
 
     async new_order(ctx) {
@@ -97,7 +132,7 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         button: { label: 'Track your order', url: link(`/app/orders/${d.ref}`) },
       });
       await dispatchRequest(ctx, 'Please send a rider', ['The order is being prepared now.']);
-      await send(adminEmail, { subject: `Accepted · ${d.ref}`, heading: `${d.vendorName} accepted ${d.ref}`, lines: [`Rider requested from the logistics partner. Promised by ${d.promised}.`] });
+      await sendAdmin({ subject: `Accepted · ${d.ref}`, heading: `${d.vendorName} accepted ${d.ref}`, lines: [`Rider requested from the logistics partner. Promised by ${d.promised}.`] });
     },
 
     async preparing(ctx) {
@@ -109,7 +144,7 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
       const d = describe(ctx);
       await send(ctx.customer.email, { subject: `Ready for pickup · ${d.ref}`, heading: 'Your order is ready', lines: [`Order ${d.ref} is packed and waiting for the rider.`] });
       await dispatchRequest(ctx, 'Order ready for pickup', ['The vendor has marked it ready.']);
-      await send(adminEmail, { subject: `Ready · ${d.ref}`, heading: `${d.ref} ready for pickup`, lines: [`${d.vendorName} has it packed.`] });
+      await sendAdmin({ subject: `Ready · ${d.ref}`, heading: `${d.ref} ready for pickup`, lines: [`${d.vendorName} has it packed.`] });
     },
 
     async picked_up(ctx) {
@@ -120,13 +155,13 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         lines: [`The rider has collected order ${d.ref} from ${d.vendorName}. Expected by ${d.promised}.`],
         button: { label: 'Track your order', url: link(`/app/orders/${d.ref}`) },
       });
-      await send(logisticsEmail, {
+      await sendLogistics({
         subject: `Out for delivery · ${d.ref}`,
         heading: `Order ${d.ref} is out for delivery`,
         lines: [`Deliver to: ${d.to}. Contact ${ctx.order.shipName}, ${ctx.order.shipPhone}.`, 'When it reaches the customer, mark it delivered:'],
         button: { label: 'Mark delivered', url: link(`/dispatch?t=${encodeURIComponent(tokens.sign(ctx.vo.id, 'deliver'))}`) },
       });
-      await send(adminEmail, { subject: `Out for delivery · ${d.ref}`, heading: `${d.ref} picked up`, lines: [`${d.vendorName} to ${d.to}.`] });
+      await sendAdmin({ subject: `Out for delivery · ${d.ref}`, heading: `${d.ref} picked up`, lines: [`${d.vendorName} to ${d.to}.`] });
     },
 
     async delivered(ctx) {
@@ -137,15 +172,15 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         lines: [`Order ${d.ref} was delivered. Please confirm you received it within ${ctx.autoReceiveHours} hours. If we do not hear from you, we will mark it received automatically.`],
         button: { label: 'Confirm received', url: link(`/app/orders/${d.ref}`) },
       });
-      await send(logisticsEmail, { subject: `Delivered · ${d.ref}`, heading: `Order ${d.ref} delivered`, lines: ['Thank you. This delivery is closed on our side.'] });
-      await send(adminEmail, { subject: `Delivered · ${d.ref}`, heading: `${d.ref} delivered`, lines: [`${d.vendorName} to ${d.to}.`] });
+      await sendLogistics({ subject: `Delivered · ${d.ref}`, heading: `Order ${d.ref} delivered`, lines: ['Thank you. This delivery is closed on our side.'] });
+      await sendAdmin({ subject: `Delivered · ${d.ref}`, heading: `${d.ref} delivered`, lines: [`${d.vendorName} to ${d.to}.`] });
     },
 
     async completed(ctx) {
       const d = describe(ctx);
       const how = ctx.auto ? 'automatically, because it was not confirmed in time' : 'by the customer';
       await send(ctx.vendor.email, { subject: `Order completed · ${d.ref}`, heading: 'Order completed', lines: [`Order ${d.ref} was marked received ${how}.`] });
-      await send(adminEmail, { subject: `Completed · ${d.ref}`, heading: `${d.ref} completed`, lines: [`Marked received ${how}.`] });
+      await sendAdmin({ subject: `Completed · ${d.ref}`, heading: `${d.ref} completed`, lines: [`Marked received ${how}.`] });
     },
 
     async rejected(ctx) {
@@ -155,12 +190,12 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         heading: 'Your vendor could not fulfil an order',
         lines: [`${d.vendorName} could not fulfil order ${d.ref} (${d.shortItems}).${ctx.note ? ` Reason: ${ctx.note}` : ''}`, `You will be refunded ${naira(Number(ctx.vo.subtotal) + Number(ctx.vo.serviceCharge ?? 0) + Number(ctx.vo.deliveryFee))} for this part of the order.`],
       });
-      await send(adminEmail, { subject: `REFUND NEEDED · ${d.ref}`, heading: `Refund needed for ${d.ref}`, lines: [`${d.vendorName} declined. Refund ${naira(Number(ctx.vo.subtotal) + Number(ctx.vo.serviceCharge ?? 0) + Number(ctx.vo.deliveryFee))} to ${d.customerName}.`] });
+      await sendAdmin({ subject: `REFUND NEEDED · ${d.ref}`, heading: `Refund needed for ${d.ref}`, lines: [`${d.vendorName} declined. Refund ${naira(Number(ctx.vo.subtotal) + Number(ctx.vo.serviceCharge ?? 0) + Number(ctx.vo.deliveryFee))} to ${d.customerName}.`] });
     },
 
     // ---- verification (vendors and installers) ----
     async verification_submitted({ who, kind }) {
-      await send(adminEmail, { subject: `${kind} awaiting review · ${who}`, heading: `${kind} awaiting review`, lines: [`${who} has sent details for review.`], button: { label: 'Open the review queue', url: link('/admin/vendors') } });
+      await sendAdmin({ subject: `${kind} awaiting review · ${who}`, heading: `${kind} awaiting review`, lines: [`${who} has sent details for review.`], button: { label: 'Open the review queue', url: link('/admin/vendors') } });
     },
     async verification_decided({ user, approved, note, subject }) {
       await send(user.email, {
@@ -173,7 +208,7 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
       });
     },
     async installer_quiz_submitted({ who }) {
-      await send(adminEmail, { subject: `Installer quiz received · ${who}`, heading: 'An installer finished the quiz', lines: [`${who} has answered the technical questions and is waiting for your decision.`], button: { label: 'Review installers', url: link('/admin/installers') } });
+      await sendAdmin({ subject: `Installer quiz received · ${who}`, heading: 'An installer finished the quiz', lines: [`${who} has answered the technical questions and is waiting for your decision.`], button: { label: 'Review installers', url: link('/admin/installers') } });
     },
 
     // ---- vendor subscription ----
@@ -206,10 +241,10 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         lines: [`Hi ${customer.fullName}, we received your payment of ${naira(request.price)} for installation ${request.ref}.`, 'We are choosing the best installer near you. You will get an email as soon as one accepts.', 'Please pay only inside TerraVoltix, never to the installer directly.'],
         button: { label: 'Track your request', url: link(`/app/installations/${request.ref}`) },
       });
-      await send(adminEmail, { subject: `Paid installation ${request.ref} · ${naira(request.price)}`, heading: `New installation ${request.ref}`, lines: [`${customer.fullName} paid ${naira(request.price)} for ${request.systemKw} kW (${request.bandLabel}).`, `Place: ${place(request.state, request.areaId)}. Preferred date: ${request.preferredDate}.`], button: { label: 'Open installations', url: link('/app/admin-installations') } });
+      await sendAdmin({ subject: `Paid installation ${request.ref} · ${naira(request.price)}`, heading: `New installation ${request.ref}`, lines: [`${customer.fullName} paid ${naira(request.price)} for ${request.systemKw} kW (${request.bandLabel}).`, `Place: ${place(request.state, request.areaId)}. Preferred date: ${request.preferredDate}.`], button: { label: 'Open installations', url: link('/app/admin-installations') } });
     },
     async install_recommend({ request, installer, match, minutes, why }) {
-      await send(adminEmail, {
+      await sendAdmin({
         subject: `Installation ${request.ref}: approve ${installer?.name ?? 'an installer'}?`, heading: 'An installer is recommended',
         lines: [...(why ? [why] : []), `${request.systemKw} kW in ${place(request.state, request.areaId)}, date ${request.preferredDate}. Paid ${naira(request.price)}.`, `Recommended: ${installer?.name ?? 'an installer'}${match ? `, about ${match.distanceKm} km away, score ${match.score}` : ''}.`, `If you do nothing, this is approved automatically in ${minutes} minutes.`],
         button: { label: 'Open installations', url: link('/app/admin-installations') },
@@ -231,7 +266,7 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
       await send(customer.email, { subject: `Your installer is on the way · ${request.ref}`, heading: 'Your installer has set off', lines: [`Hi ${customer.fullName}, ${installer.fullName} is on the way to your site.`, installer.phone ? `Their number: ${installer.phone}.` : 'They will call you.', 'Cancelling now refunds only half the fee.'], button: { label: 'Track your installation', url: link(`/app/installations/${request.ref}`) } });
     },
     async install_problem({ request, note, customer }) {
-      await send(adminEmail, { subject: `PROBLEM REPORTED · ${request.ref}`, heading: `${customer?.name ?? 'The customer'} reported a problem`, lines: [note, 'The automatic close is stopped. Talk to both sides, then close the job or cancel and refund.'], button: { label: 'Open installations', url: link('/app/admin-installations') } });
+      await sendAdmin({ subject: `PROBLEM REPORTED · ${request.ref}`, heading: `${customer?.name ?? 'The customer'} reported a problem`, lines: [note, 'The automatic close is stopped. Talk to both sides, then close the job or cancel and refund.'], button: { label: 'Open installations', url: link('/app/admin-installations') } });
     },
     async install_assigned({ request, customer, installer, job }) {
       await send(customer.email, {
@@ -244,10 +279,10 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
         lines: [`Address: ${job.address}`, `Customer: ${job.customer.name}, ${job.customer.phone}`, `Date: ${request.preferredDate}. What: ${request.description}`, `You earn ${naira(request.installerPayout)} once the customer confirms (or automatically if they do not reply).`],
         button: { label: 'Open the job', url: link('/app/installer-jobs') },
       });
-      await send(adminEmail, { subject: `Installation ${request.ref} accepted`, heading: 'Installer assigned', lines: [`${installer.fullName} accepted ${request.ref} (${place(request.state, request.areaId)}).`] });
+      await sendAdmin({ subject: `Installation ${request.ref} accepted`, heading: 'Installer assigned', lines: [`${installer.fullName} accepted ${request.ref} (${place(request.state, request.areaId)}).`] });
     },
     async install_unfilled({ request, reason }) {
-      await send(adminEmail, { subject: `NO INSTALLER YET · ${request.ref}`, heading: `Installation ${request.ref} needs you`, lines: [reason, `Paid ${naira(request.price)} for ${request.systemKw} kW in ${place(request.state, request.areaId)}, date ${request.preferredDate}.`, 'Choose an installer by hand, or cancel the job and refund the customer.'], button: { label: 'Open installations', url: link('/app/admin-installations') } });
+      await sendAdmin({ subject: `NO INSTALLER YET · ${request.ref}`, heading: `Installation ${request.ref} needs you`, lines: [reason, `Paid ${naira(request.price)} for ${request.systemKw} kW in ${place(request.state, request.areaId)}, date ${request.preferredDate}.`, 'Choose an installer by hand, or cancel the job and refund the customer.'], button: { label: 'Open installations', url: link('/app/admin-installations') } });
     },
     async install_done({ request, customer, hours }) {
       await send(customer.email, {
@@ -259,12 +294,12 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
     async install_completed({ request, customer, installer, auto }) {
       await send(customer.email, { subject: `Installation closed · ${request.ref}`, heading: 'Installation complete', lines: [auto ? 'The job closed automatically because we did not hear back after the installer finished.' : 'Thank you for confirming.', 'Thanks for using TerraVoltix.'] });
       if (installer) await send(installer.email, { subject: `Job closed · ${request.ref}`, heading: 'Job complete', lines: [`${request.ref} is closed. Your payout of ${naira(request.installerPayout)} is on its way.`] });
-      await send(adminEmail, { subject: `PAYOUT OWED · ${request.ref}`, heading: 'Pay the installer', lines: [`Pay ${installer?.fullName ?? 'the installer'} ${naira(request.installerPayout)} for ${request.ref}.`], button: { label: 'Open installations', url: link('/app/admin-installations') } });
+      await sendAdmin({ subject: `PAYOUT OWED · ${request.ref}`, heading: 'Pay the installer', lines: [`Pay ${installer?.fullName ?? 'the installer'} ${naira(request.installerPayout)} for ${request.ref}.`], button: { label: 'Open installations', url: link('/app/admin-installations') } });
     },
     async install_cancelled({ request, customer, reason, refund, installer }) {
       const amount = refund ?? request.price;
       await send(customer.email, { subject: `Installation cancelled · ${request.ref}`, heading: 'Your installation was cancelled', lines: [`${reason ? `Reason: ${reason}. ` : ''}You will be refunded ${naira(amount)}.`] });
-      await send(adminEmail, { subject: `REFUND NEEDED · ${request.ref}`, heading: `Refund needed for ${request.ref}`, lines: [`Refund ${naira(amount)} to ${customer.fullName}.`], button: { label: 'Open installations', url: link('/app/admin-installations') } });
+      await sendAdmin({ subject: `REFUND NEEDED · ${request.ref}`, heading: `Refund needed for ${request.ref}`, lines: [`Refund ${naira(amount)} to ${customer.fullName}.`], button: { label: 'Open installations', url: link('/app/admin-installations') } });
       if (installer?.email) await send(installer.email, { subject: `Job cancelled · ${request.ref}`, heading: 'The job was cancelled', lines: [`${request.ref} was cancelled. ${amount < request.price ? 'You will still be paid your share of the fee that was kept.' : 'You do not need to go.'}`] });
     },
 
@@ -277,7 +312,7 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
       });
     },
     async repair_recommend({ request, technician, match, minutes, why }) {
-      await send(adminEmail, {
+      await sendAdmin({
         subject: `Repair ${request.ref}: approve ${technician?.name ?? 'a technician'}?`, heading: 'A technician is recommended',
         lines: [...(why ? [why] : []), `${request.fault} in ${request.area} (${request.urgent ? 'URGENT' : 'normal'}). Call-out fee ${naira(request.fee)}.`, `Recommended: ${technician?.name ?? 'a technician'}${match ? `, about ${match.distanceKm} km away, score ${match.score}` : ''}.`, `If you do nothing, this is approved automatically in ${minutes} minutes.`],
         button: { label: 'Open repairs', url: link('/app/admin-repairs') },
@@ -299,10 +334,10 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
       });
     },
     async repair_lapsed({ request, technician, minutes }) {
-      await send(adminEmail, { subject: `Repair ${request.ref}: technician did not answer`, heading: 'A technician did not respond', lines: [`${technician?.name ?? 'The technician'} did not answer within ${minutes} minutes. The next-ranked technician is now recommended for your approval.`], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
+      await sendAdmin({ subject: `Repair ${request.ref}: technician did not answer`, heading: 'A technician did not respond', lines: [`${technician?.name ?? 'The technician'} did not answer within ${minutes} minutes. The next-ranked technician is now recommended for your approval.`], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
     },
     async repair_unfilled({ request, reason }) {
-      await send(adminEmail, { subject: `NO TECHNICIAN YET · ${request.ref}`, heading: `Repair ${request.ref} needs you`, lines: [reason, `${request.fault} in ${request.area}. The customer paid ${naira(request.fee)}.`, 'Pick a technician by hand, or cancel and refund the customer.'], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
+      await sendAdmin({ subject: `NO TECHNICIAN YET · ${request.ref}`, heading: `Repair ${request.ref} needs you`, lines: [reason, `${request.fault} in ${request.area}. The customer paid ${naira(request.fee)}.`, 'Pick a technician by hand, or cancel and refund the customer.'], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
     },
     async repair_on_the_way({ request, customer, technician }) {
       await send(customer.email, { subject: `Technician on the way · ${request.ref}`, heading: 'Your technician is on the way', lines: [`Hi ${customer.fullName}, ${technician.fullName} has set off${technician.phone ? ` (${technician.phone})` : ''}.`, 'Please make sure someone is at the address.'], button: { label: 'Track your repair', url: link(`/app/repairs/${request.ref}`) } });
@@ -336,23 +371,155 @@ export function createNotifier({ mailer, config, tokens, now = () => new Date() 
       if (technician?.email) await send(technician.email, { subject: `Repair closed · ${request.ref}`, heading: 'The repair is complete', lines: [`${auto ? 'The customer did not reply in time, so it closed automatically.' : 'The customer confirmed the repair.'} Your payout of ${naira(earn)} will be sent soon.`], button: { label: 'Open your jobs', url: link('/app/repair-jobs') } });
     },
     async repair_problem({ request, note, customer }) {
-      await send(adminEmail, { subject: `PROBLEM REPORTED · ${request.ref}`, heading: `${customer?.name ?? 'The customer'} reported a problem`, lines: [note, 'The automatic close is stopped. Talk to both sides, then close the repair or cancel and refund.'], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
+      await sendAdmin({ subject: `PROBLEM REPORTED · ${request.ref}`, heading: `${customer?.name ?? 'The customer'} reported a problem`, lines: [note, 'The automatic close is stopped. Talk to both sides, then close the repair or cancel and refund.'], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
     },
     async repair_cancelled({ request, refund, reason, customer, technician }) {
       await send(customer.email, { subject: `Repair cancelled · ${request.ref}`, heading: 'Your repair request was cancelled', lines: [`${reason ? `Reason: ${reason}. ` : ''}You will be refunded ${naira(refund)}.`] });
-      await send(adminEmail, { subject: `REFUND NEEDED · ${request.ref}`, heading: `Refund needed for ${request.ref}`, lines: [`Refund ${naira(refund)} to ${customer.fullName}.`], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
+      await sendAdmin({ subject: `REFUND NEEDED · ${request.ref}`, heading: `Refund needed for ${request.ref}`, lines: [`Refund ${naira(refund)} to ${customer.fullName}.`], button: { label: 'Open repairs', url: link('/app/admin-repairs') } });
       if (technician?.email) await send(technician.email, { subject: `Job cancelled · ${request.ref}`, heading: 'The customer cancelled', lines: [`${request.ref} was cancelled. You do not need to go.`] });
     },
 
+    // ---- quote requests (a customer asks a vendor about a deal or a custom system) ----
+    async request_new({ request }) {
+      const what = request.kind === 'deal' ? 'one of your deals' : 'a custom system with your products';
+      await send(request.vendor.email, {
+        subject: `New quote request from ${request.customer.fullName}`,
+        heading: 'You have a new quote request',
+        lines: [`${request.customer.fullName} asked about ${what}${request.upfront ? ` (${naira(request.upfront)} upfront)` : ''}.`, 'Contact them soon: the first vendor to reply usually wins the sale.'],
+        button: { label: 'Open requests', url: link('/app/requests') },
+      });
+    },
+    async request_cancelled({ request }) {
+      await send(request.vendor.email, {
+        subject: `Request cancelled by ${request.customer.fullName}`,
+        heading: 'A customer cancelled their request',
+        lines: [`${request.customer.fullName} cancelled their quote request. You do not need to follow it up.`],
+        button: { label: 'Open requests', url: link('/app/requests') },
+      });
+    },
+    async request_accepted({ request }) {
+      await send(request.customer.email, {
+        subject: `${request.vendor.companyName} accepted your request: pay to confirm`,
+        heading: 'Your request was accepted',
+        lines: [`${request.vendor.companyName} accepted your request and can supply it now.`, 'Open the link below to see the final price with delivery, then pay to place the order.', 'The payment link stays open for 48 hours.'],
+        button: { label: 'Review and pay', url: link(`/app/requests/${request.id}/pay`) },
+      });
+    },
+    async request_declined({ request }) {
+      await send(request.customer.email, {
+        subject: `${request.vendor.companyName} cannot supply your request`,
+        heading: 'A vendor declined your request',
+        lines: [`${request.vendor.companyName} is not able to supply this request right now. You have not been charged.`, 'You can send the request to another vendor.'],
+        button: { label: 'See your requests', url: link('/app') },
+      });
+    },
+    async request_contacted({ request }) {
+      await send(request.customer.email, {
+        subject: `${request.vendor.companyName} has picked up your request`,
+        heading: 'A vendor has picked up your request',
+        lines: [`${request.vendor.companyName} marked your quote request as contacted, so expect their call or message.`],
+        button: { label: 'See your requests', url: link('/app') },
+      });
+    },
+
+    // ---- monthly lease plans. ctx: { plan, installment?, ... } (plan carries both people's names and emails) ----
+    async lease_started({ plan }) {
+      await send(plan.customerEmail, {
+        subject: `Your ${W(plan)} with ${plan.vendorName} has started`,
+        heading: `Your ${W(plan)} is set up`,
+        lines: [`${plan.title}: ${plan.kind === 'lease' ? 'deposit' : 'set-up payment'} paid${plan.heldDeposit > 0 ? ` (including ${naira(plan.heldDeposit)} refundable security deposit, held by TerraVoltix)` : ''}. Your monthly payment is ${naira(plan.monthly)} for ${plan.months} months, total contract ${naira(plan.totalContract)}.`, plan.hasCard ? `We saved your ${plan.cardBrand ?? 'card'} ending ${plan.cardLast4 ?? '****'} and will charge it automatically. Your first payment falls due about a month after delivery.` : 'Your first payment falls due about a month after delivery. We will send you a link to pay each month.'],
+        button: { label: 'See your plan', url: link(`/app/leases/${plan.ref}`) },
+      });
+    },
+    async lease_active({ plan, installments }) {
+      const first = installments[0];
+      await send(plan.customerEmail, {
+        subject: 'Delivered: your monthly payments begin',
+        heading: 'Your equipment was delivered',
+        lines: [`Your first payment of ${naira(first.amount)} is due on ${first.dueDate}, then monthly until ${installments[installments.length - 1].dueDate}.`, plan.hasCard ? 'It is taken from your saved card automatically.' : 'We will send you a link to pay each month.'],
+        button: { label: 'See your payment plan', url: link(`/app/leases/${plan.ref}`) },
+      });
+      await send(plan.vendorEmail, { subject: `${W(plan)[0].toUpperCase()}${W(plan).slice(1)} ${plan.ref} is running`, heading: `A ${W(plan)} you set up is now running`, lines: [`${plan.customerName} received ${plan.title}. TerraVoltix collects the ${plan.months} monthly payments and passes them to you, less the platform fee.`], button: { label: 'See lease plans', url: link('/app/lease-plans') } });
+    },
+    async lease_reminder({ plan, installment }) {
+      await send(plan.customerEmail, {
+        subject: `Payment of ${naira(installment.amount)} due on ${installment.dueDate}`,
+        heading: 'A monthly payment is coming up',
+        lines: [`${naira(installment.amount)} for ${plan.title} is due on ${installment.dueDate}.`, plan.hasCard ? `We will charge your ${plan.cardBrand ?? 'card'} ending ${plan.cardLast4 ?? '****'}. Please make sure it has the money.` : 'Please pay by the link on your plan page.'],
+        button: { label: plan.hasCard ? 'See your plan' : 'Pay now', url: link(`/app/leases/${plan.ref}`) },
+      });
+    },
+    async lease_paid({ plan, installment, remaining }) {
+      await send(plan.customerEmail, {
+        subject: `Payment received: ${naira(installment.paidAmount)}`,
+        heading: 'Thank you, payment received',
+        lines: [`We received ${naira(installment.paidAmount)} for ${plan.title}, payment ${installment.seq} of ${plan.months}.`, remaining > 0 ? `${remaining} payment${remaining === 1 ? '' : 's'} to go.` : 'That was your last payment.'],
+        button: { label: 'See your plan', url: link(`/app/leases/${plan.ref}`) },
+      });
+    },
+    async lease_charge_failed({ plan, installment, willRetry }) {
+      await send(plan.customerEmail, {
+        subject: `We could not collect your ${naira(installment.amount)} payment`,
+        heading: 'Your card payment did not go through',
+        lines: [`The payment for ${plan.title} due on ${installment.dueDate} failed.`, willRetry ? 'We will try again shortly. You can also pay now with the same or another card.' : 'Please pay now with the same or another card.', `Paying after ${plan.graceDays} days adds a late fee of ${Math.round(plan.lateFeePct * 100)}% of the payment.`],
+        button: { label: 'Pay now', url: link(`/app/leases/${plan.ref}`) },
+      });
+    },
+    async lease_late_fee({ plan, installment }) {
+      await send(plan.customerEmail, {
+        subject: `Late fee added: ${naira(installment.lateFee)}`,
+        heading: 'A late fee was added',
+        lines: [`Your payment due on ${installment.dueDate} is still unpaid, so a one-time late fee of ${naira(installment.lateFee)} was added.`, `You now owe ${naira(installment.amount + installment.lateFee)} for this payment. Please pay as soon as you can to avoid default.`],
+        button: { label: 'Pay now', url: link(`/app/leases/${plan.ref}`) },
+      });
+    },
+    async lease_default({ plan, installment }) {
+      const line = `Plan ${plan.ref} (${plan.title}) is in default: the payment due on ${installment.dueDate} is more than ${plan.defaultDays} days overdue.`;
+      await send(plan.customerEmail, { subject: `Your ${W(plan)} is in default`, heading: `Your ${W(plan)} is in default`, lines: [line, 'Please pay what is overdue now. If you do not, we may ask you to return the equipment, as set out in the Terms.'], button: { label: 'Pay now', url: link(`/app/leases/${plan.ref}`) } });
+      await send(plan.vendorEmail, { subject: `${plan.ref} is in default`, heading: `A ${W(plan)} you set up is in default`, lines: [line, 'TerraVoltix is following it up with the customer.'], button: { label: 'See lease plans', url: link('/app/lease-plans') } });
+      await sendAdmin({ subject: `Lease default · ${plan.ref}`, heading: `Lease default: ${plan.ref}`, lines: [line, `Customer: ${plan.customerName}, ${plan.customerEmail}, ${plan.customerPhone ?? 'no phone'}.`], button: { label: 'Open lease plans', url: link('/app/admin-leases') } });
+    },
+    async lease_completed({ plan }) {
+      const own = plan.kind === 'lease';
+      await send(plan.customerEmail, { subject: own ? `Fully paid: ${plan.title} is yours` : `Contract complete: ${plan.title}`, heading: own ? 'You now own your equipment' : 'Your contract is complete', lines: own ? [`That was the last payment on ${plan.title}. Ownership has passed to you.`] : [`That was the last payment on ${plan.title}. ${plan.heldDeposit > 0 ? `Your ${naira(plan.heldDeposit)} security deposit will now be refunded.` : ''} The equipment stays with ${plan.vendorName}; they will agree with you what happens next (return, renewal or buy-out).`], button: { label: 'See your plan', url: link(`/app/leases/${plan.ref}`) } });
+      await send(plan.vendorEmail, { subject: `${plan.ref} fully paid`, heading: `A ${W(plan)} you set up is fully paid`, lines: [`${plan.customerName} paid ${plan.title} in full.${own ? '' : ' The equipment is still yours: arrange its return, renewal or sale with the customer.'}`], button: { label: 'See plans', url: link('/app/lease-plans') } });
+    },
+    // ---- energy as a service and rent: no payment, no power ----
+    async contract_power_off({ plan }) {
+      await send(plan.customerEmail, { subject: 'Your power has been switched off', heading: 'Your power is off: payment missed', lines: [`The payment for ${plan.title} was not received by its due date, so the supply has been switched off.`, 'It comes back on as soon as the overdue payment is confirmed. Pay now with any card.', `If it is still unpaid after ${plan.defaultDays} days, ${plan.recoveryAction === 'disconnect' ? 'the supply may be disconnected' : 'the equipment may be collected'}, as set out in the Terms.`], button: { label: 'Pay now', url: link(`/app/leases/${plan.ref}`) } });
+      await send(plan.vendorEmail, { subject: `Power off · ${plan.ref}`, heading: 'A customer\'s power was switched off', lines: [`${plan.customerName} missed a payment on ${plan.title}. The supply is switched off until they pay.`], button: { label: 'See plans', url: link('/app/lease-plans') } });
+    },
+    async contract_power_on({ plan }) {
+      await send(plan.customerEmail, { subject: 'Your power is back on', heading: 'Your power is back on', lines: [`Thank you. The supply for ${plan.title} has been restored.`], button: { label: 'See your plan', url: link(`/app/leases/${plan.ref}`) } });
+      await send(plan.vendorEmail, { subject: `Power restored · ${plan.ref}`, heading: 'A customer\'s power was restored', lines: [`${plan.customerName} is up to date on ${plan.title}. The supply is back on.`], button: { label: 'See plans', url: link('/app/lease-plans') } });
+    },
+    async contract_recovery({ plan, installment }) {
+      const collect = plan.recoveryAction !== 'disconnect';
+      const line = `${plan.title} (${plan.ref}): the payment due on ${installment.dueDate} is more than ${plan.defaultDays} days overdue.`;
+      await send(plan.customerEmail, { subject: collect ? 'We may collect the equipment' : 'Your supply may be disconnected', heading: collect ? 'Equipment recovery may begin' : 'Disconnection may begin', lines: [line, collect ? 'Please pay what is overdue now. If you do not, the supplier may collect the equipment, as set out in the Terms.' : 'Please pay what is overdue now. If you do not, the supply may be disconnected, as set out in the Terms.'], button: { label: 'Pay now', url: link(`/app/leases/${plan.ref}`) } });
+      await send(plan.vendorEmail, { subject: `${collect ? 'Collect equipment' : 'Disconnect supply'} · ${plan.ref}`, heading: collect ? 'You may now collect the equipment' : 'You may now disconnect the supply', lines: [line, `${plan.customerName}, ${plan.customerPhone ?? plan.customerEmail}. ${collect ? 'The equipment is yours: arrange collection with the customer.' : 'Servicing and disconnection are yours to carry out.'} If they pay first, the plan returns to good standing.`], button: { label: 'See plans', url: link('/app/lease-plans') } });
+      await sendAdmin({ subject: `Recovery due · ${plan.ref}`, heading: `Recovery due: ${plan.ref}`, lines: [line, `Action: ${collect ? 'collect the equipment' : 'disconnect the supply'}. Customer: ${plan.customerName}, ${plan.customerEmail}.`], button: { label: 'Open plans', url: link('/app/admin-leases') } });
+    },
+    async contract_deposit_due({ plan }) {
+      await send(plan.customerEmail, { subject: 'Your security deposit will be refunded', heading: 'Contract complete: deposit refund on its way', lines: [`${plan.title} is fully paid. Your security deposit of ${naira(plan.heldDeposit)} will be refunded.`], button: { label: 'See your plan', url: link(`/app/leases/${plan.ref}`) } });
+      await sendAdmin({ subject: `Refund deposit · ${plan.ref}`, heading: `Refund a security deposit: ${plan.ref}`, lines: [`Refund ${naira(plan.heldDeposit)} to ${plan.customerName} (${plan.customerEmail}), then mark it refunded on the plan.`], button: { label: 'Open plans', url: link('/app/admin-leases') } });
+    },
+    async contract_deposit_refunded({ plan }) {
+      await send(plan.customerEmail, { subject: 'Security deposit refunded', heading: 'Your deposit was refunded', lines: [`We refunded your ${naira(plan.heldDeposit)} security deposit for ${plan.title}.`], button: { label: 'See your plan', url: link(`/app/leases/${plan.ref}`) } });
+    },
+    async lease_problem({ plan, reason, reference }) {
+      await sendAdmin({ subject: `Lease payment problem · ${plan.ref}`, heading: `Lease payment problem on ${plan.ref}`, lines: [reason, `Paystack reference: ${reference}.`], button: { label: 'Open lease plans', url: link('/app/admin-leases') } });
+    },
+
     async payment_problem({ order, reason, reference }) {
-      await send(adminEmail, { subject: `Payment problem · ${order.publicRef}`, heading: `Payment problem on ${order.publicRef}`, lines: [reason, `Paystack reference: ${reference}. Check the payment and refund if needed.`] });
+      await sendAdmin({ subject: `Payment problem · ${order.publicRef}`, heading: `Payment problem on ${order.publicRef}`, lines: [reason, `Paystack reference: ${reference}. Check the payment and refund if needed.`] });
     },
   };
 
   return {
     async notify(type, ctx) {
       try {
-        await handlers[type](ctx);
+        await running.run({ type }, () => handlers[type](ctx));
       } catch (err) {
         console.error(`[notify] ${type} failed: ${err.message}`);
       }

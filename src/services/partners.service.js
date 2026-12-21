@@ -16,8 +16,8 @@ export function createPartnersService({ partnersModel }) {
       const [vendors, installers] = await Promise.all([partnersModel.vendors(), partnersModel.installers()]);
       const partners = [
         ...vendors.map((r) => ({
-          kind: r.vendor_type === 'company' ? 'company' : 'seller', name: r.company_name,
-          services: r.vendor_type === 'company' ? ['Sells products', 'Installs systems', 'Energy as a service'] : ['Sells products'],
+          kind: r.role === 'solar_company' ? 'company' : 'seller', name: r.company_name,
+          services: r.role === 'solar_company' ? ['Sells products', 'Installs systems', 'Rent and energy as a service'] : ['Sells products'],
           products: Number(r.products), ...place(r),
         })),
         ...installers.map((r) => ({
@@ -25,7 +25,7 @@ export function createPartnersService({ partnersModel }) {
           jobsCompleted: Number(r.jobs_completed), yearsExperience: r.years_experience == null ? null : Number(r.years_experience), ...place(r),
         })),
       ];
-      return { partners, counts: { company: vendors.filter((v) => v.vendor_type === 'company').length, seller: vendors.filter((v) => v.vendor_type !== 'company').length, installer: installers.length } };
+      return { partners, counts: { company: vendors.filter((v) => v.role === 'solar_company').length, seller: vendors.filter((v) => v.role !== 'solar_company').length, installer: installers.length } };
     },
   };
 }

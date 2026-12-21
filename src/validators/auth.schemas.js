@@ -34,7 +34,7 @@ export { addressSchema };
 
 // 'seller' sells only. 'company' sells, installs and can offer Energy-as-a-Service.
 const vendorType = z.enum(['seller', 'company'], { errorMap: () => ({ message: 'Choose how you work with TerraVoltix' }) });
-const ROLES = ['individual', 'business', 'vendor', 'installer'];
+const ROLES = ['individual', 'business', 'vendor', 'installer', 'solar_company'];
 
 export const registerSchema = z
   .object({
@@ -48,7 +48,7 @@ export const registerSchema = z
     address: addressSchema,
   })
   .superRefine((v, ctx) => {
-    if ((v.role === 'business' || v.role === 'vendor') && !v.companyName) {
+    if ((v.role === 'business' || v.role === 'vendor' || v.role === 'solar_company') && !v.companyName) {
       ctx.addIssue({ code: 'custom', path: ['companyName'], message: 'Enter the company name' });
     }
     if (v.role === 'vendor' && !v.vendorType) {
@@ -97,7 +97,7 @@ export const addAccountSchema = z
     address: addressSchema,
   })
   .superRefine((v, ctx) => {
-    if ((v.role === 'business' || v.role === 'vendor') && !v.companyName) {
+    if ((v.role === 'business' || v.role === 'vendor' || v.role === 'solar_company') && !v.companyName) {
       ctx.addIssue({ code: 'custom', path: ['companyName'], message: 'Enter the company name' });
     }
     if (v.role === 'vendor' && !v.vendorType) {

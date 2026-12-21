@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from '../src/utils/terms.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createHarness } from '../test-support/ordersHarness.js';
@@ -5,7 +6,7 @@ import { createHarness } from '../test-support/ordersHarness.js';
 const user = (id = 1, role = 'individual') => ({ id, role, email: `c${id}@x.ng`, fullName: 'Chi One' });
 
 async function paidOrder(h, items = [{ kind: 'product', id: 1, qty: 1 }], u = user()) {
-  const co = await h.service.checkout(u, { items, destination: h.dest, idempotencyKey: h.key() });
+  const co = await h.service.checkout(u, { items, destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
   const ref = co.payment.reference;
   const r = await h.service.handlePaymentResult({ reference: ref, status: 'success', amountKobo: co.order.total * 100, currency: 'NGN' });
   return { co, ref, r, order: await h.ordersModel.findByRef(co.order.ref) };
@@ -49,8 +50,8 @@ describe('checkout idempotency', () => {
     const h = createHarness();
     const key = h.key();
     const items = [{ kind: 'product', id: 1, qty: 1 }];
-    const a = await h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key });
-    const b = await h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key });
+    const a = await h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION });
+    const b = await h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION });
     assert.equal(a.order.ref, b.order.ref);
     assert.equal(a.payment.reference, b.payment.reference);
     assert.equal(h.ordersModel._orders.length, 1);
@@ -60,7 +61,7 @@ describe('checkout idempotency', () => {
     const h = createHarness();
     const key = h.key();
     const items = [{ kind: 'product', id: 1, qty: 1 }];
-    const all = await Promise.all(Array.from({ length: 20 }, () => h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key })));
+    const all = await Promise.all(Array.from({ length: 20 }, () => h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION })));
     assert.equal(new Set(all.map((x) => x.order.ref)).size, 1);
     assert.equal(h.ordersModel._orders.length, 1);
   });
@@ -68,7 +69,7 @@ describe('checkout idempotency', () => {
     const h = createHarness();
     const key = h.key();
     const items = [{ kind: 'product', id: 1, qty: 1 }];
-    const all = await Promise.all(Array.from({ length: 15 }, () => h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key })));
+    const all = await Promise.all(Array.from({ length: 15 }, () => h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION })));
     assert.equal(new Set(all.map((x) => x.payment.reference)).size, 1);
     assert.equal(new Set(all.map((x) => x.payment.authorizationUrl)).size, 1);
     assert.equal(h.ordersModel._payments.length, 1);
@@ -76,27 +77,27 @@ describe('checkout idempotency', () => {
   it('reusing a key for a different cart is rejected', async () => {
     const h = createHarness();
     const key = h.key();
-    await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: key });
-    await assert.rejects(h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 3 }], destination: h.dest, idempotencyKey: key }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
+    await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION });
+    await assert.rejects(h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 3 }], destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
   });
   it('another customer using the same key gets their own order', async () => {
     const h = createHarness();
     const key = h.key();
     const items = [{ kind: 'product', id: 1, qty: 1 }];
-    const a = await h.service.checkout(user(1), { items, destination: h.dest, idempotencyKey: key });
-    const b = await h.service.checkout(user(2), { items, destination: h.dest, idempotencyKey: key });
+    const a = await h.service.checkout(user(1), { items, destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION });
+    const b = await h.service.checkout(user(2), { items, destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION });
     assert.notEqual(a.order.ref, b.order.ref);
   });
   it('rejects a missing or malformed key', async () => {
     const h = createHarness();
-    await assert.rejects(h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: 'short' }), /Idempotency/);
+    await assert.rejects(h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: 'short', termsVersion: TERMS_VERSION }), /Idempotency/);
   });
 });
 
 describe('payment security', () => {
   it('an unpaid order is not visible to vendors and cannot be acted on', async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     assert.equal((await h.service.vendorOrders(10)).orders.length, 0);
     const o = await h.ordersModel.findByRef(co.order.ref);
     await assert.rejects(h.service.vendorAct({ id: 10 }, o.vendorOrders[0].id, 'accept'), (e) => e.status === 404);
@@ -122,7 +123,7 @@ describe('payment security', () => {
   });
   it('a webhook racing the return page and itself settles exactly once', async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }, { kind: 'product', id: 2, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }, { kind: 'product', id: 2, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     const ref = co.payment.reference;
     const ev = { event: 'charge.success', data: { reference: ref, status: 'success', amount: co.order.total * 100, currency: 'NGN' } };
     h.paystack.markMockPaid(ref);
@@ -137,7 +138,7 @@ describe('payment security', () => {
   });
   it('a payment for less than the total does not release the order', async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     const r = await h.service.handlePaymentResult({ reference: co.payment.reference, status: 'success', amountKobo: 100, currency: 'NGN' });
     assert.equal(r.mismatch, true);
     assert.equal((await h.ordersModel.findByRef(co.order.ref)).status, 'pending_payment');
@@ -145,7 +146,7 @@ describe('payment security', () => {
   });
   it('a payment in the wrong currency is refused', async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     const r = await h.service.handlePaymentResult({ reference: co.payment.reference, status: 'success', amountKobo: co.order.total * 100, currency: 'USD' });
     assert.equal(r.mismatch, true);
   });
@@ -169,7 +170,7 @@ describe('payment security', () => {
     const h = createHarness();
     const key = h.key();
     const items = [{ kind: 'product', id: 1, qty: 1 }];
-    const a = await h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key });
+    const a = await h.service.checkout(user(), { items, destination: h.dest, idempotencyKey: key, termsVersion: TERMS_VERSION });
     await h.service.handlePaymentResult({ reference: a.payment.reference, status: 'failed' });
     const b = await h.service.retryPayment(user(), a.order.ref);
     assert.notEqual(b.payment.reference, a.payment.reference);
@@ -177,20 +178,20 @@ describe('payment security', () => {
   });
   it("one customer cannot verify or read another's order", async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(1), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(1), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     await assert.rejects(h.service.verifyAndSettle(user(2), co.payment.reference), (e) => e.status === 404);
     await assert.rejects(h.service.myOrder(user(2), co.order.ref), (e) => e.status === 404);
   });
   it('the simulation page only works in simulation mode and for the owner', async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(1), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(1), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     await assert.rejects(h.service.mockPay(user(2), co.payment.reference), (e) => e.status === 404);
     const ok = await h.service.mockPay(user(1), co.payment.reference);
     assert.equal(ok.status, 'paid');
   });
   it('unpaid checkouts expire', async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     h.setClock(new Date(h.clock.t.getTime() + 25 * 3600 * 1000));
     const r = await h.service.housekeeping();
     assert.equal(r.expired, 1);
@@ -311,7 +312,7 @@ describe('service charge (10% from the customer, 10% from the vendor)', () => {
   });
   it('the payment must cover the service charge too', async () => {
     const h = createHarness();
-    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout(user(), { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     const itemsPlusDelivery = (co.order.total - 10000) * 100;
     const r = await h.service.handlePaymentResult({ reference: co.payment.reference, status: 'success', amountKobo: itemsPlusDelivery, currency: 'NGN' });
     assert.equal(r.mismatch, true);

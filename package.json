@@ -16,7 +16,8 @@
     "e2e:security": "node scripts/e2e-security.mjs",
     "check:env": "node scripts/check-env.mjs",
     "db:backup": "node scripts/db-backup.mjs",
-    "db:restore": "node scripts/db-restore.mjs"
+    "db:restore": "node scripts/db-restore.mjs",
+    "seed:catalog": "node scripts/seed-catalog.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

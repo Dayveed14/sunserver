@@ -39,7 +39,12 @@ import { createCatalogService } from './catalog.service.js';
 import { createFeesService } from './deliveryFees.service.js';
 import { createImageService } from './images.service.js';
 import { createNotifier } from './notifier.js';
+import { createNotificationsService } from './notifications.service.js';
+import { notificationsModel } from '../models/notifications.js';
 import { createOffersService } from './offers.service.js';
+import { createLeaseService } from './lease.service.js';
+import { leasesModel } from '../models/leases.js';
+import { createRequestPaymentsService } from './requestPayments.service.js';
 import { createOrdersService } from './orders.service.js';
 import { createRegistrationFeeService } from './registrationFee.service.js';
 import { createPartnersService } from './partners.service.js';
@@ -69,7 +74,9 @@ if (!env.notify.logisticsEmail) console.warn('[notify] LOGISTICS_EMAIL not set: 
 if (!env.notify.adminEmail) console.warn('[notify] ADMIN_NOTIFY_EMAIL not set: the admin will not get order emails.');
 
 export const dispatchTokens = createDispatchTokens(`${env.jwtSecret}:dispatch`);
-const notifier = createNotifier({ mailer, config: { ...env.notify, appUrl: env.clientOrigin }, tokens: dispatchTokens });
+// Every email below also lands in the person's bell (in-app alert); the notifications service is what the bell talks to.
+export const notificationsService = createNotificationsService({ model: notificationsModel });
+const notifier = createNotifier({ mailer, config: { ...env.notify, appUrl: env.clientOrigin }, tokens: dispatchTokens, inbox: notificationsService });
 
 const cloudinary = createCloudinary({ ...(parseCloudinaryUrl(env.cloudinary.url) ?? env.cloudinary) });
 if (!cloudinary.enabled) console.warn('[images] Cloudinary is not configured: pictures are stored in the database. Set CLOUDINARY_URL to use Cloudinary.');
@@ -86,7 +93,7 @@ export const authService = createAuthService({
   mailer,
   // A vendor's delivery prices to every area are worked out from where they are, whenever they sign up or move.
   onAccountCreated: async (user) => {
-    if (user.role === 'vendor' && user.address_state && user.email_verified_at) {
+    if ((user.role === 'vendor' || user.role === 'solar_company') && user.address_state && user.email_verified_at) {
       try {
         await deliveryFeesService.refreshVendor(Number(user.id), { vendorId: Number(user.id), state: user.address_state, areaId: user.address_area });
       } catch (err) {
@@ -111,15 +118,15 @@ export const interestService = createInterestService({ model: interestModel });
 
 export const imageService = createImageService({ imagesModel, cloudinary });
 
-export const catalogService = createCatalogService({ productsModel, dealsModel, requestsModel, vendorsModel, imagesModel });
+export const catalogService = createCatalogService({ productsModel, dealsModel, requestsModel, vendorsModel, imagesModel, notifier, rules: FEE_RULES });
 
 export const offersService = createOffersService({
-  productsModel, dealsModel, requestsModel, assessmentsModel,
+  productsModel, dealsModel, requestsModel, assessmentsModel, notifier, rules: FEE_RULES,
   config: { requireVerified: true },
 });
 
 export const shopService = createShopService({
-  productsModel, dealsModel, feesService: deliveryFeesService,
+  productsModel, dealsModel, feesService: deliveryFeesService, rules: FEE_RULES,
   config: { requireVerified: true },
 });
 
@@ -133,6 +140,14 @@ export const ordersService = createOrdersService({
     callbackUrl: `${clientUrl}/checkout/return`,
   },
 });
+
+export const leaseService = createLeaseService({
+  leasesModel, ordersModel, dealsModel, paystack, notifier, rules: FEE_RULES,
+  config: { requireVerified: true, leaseCallbackUrl: `${clientUrl}/leases/return` },
+});
+ordersService.setLeaseHooks(leaseService);
+
+export const requestPaymentsService = createRequestPaymentsService({ requestsModel, ordersService, ordersModel, leaseService, rules: FEE_RULES });
 
 // FEE_RULES is the same live object the admin's Pricing & rules page edits, so a new fee applies to the next payment.
 export const registrationFeeService = createRegistrationFeeService({
@@ -185,6 +200,8 @@ export function startHousekeeping() {
     subscriptionService.housekeeping().catch((err) => console.error('[subscription] housekeeping failed:', err.message));
     installationsService.housekeeping().catch((err) => console.error('[install] housekeeping failed:', err.message));
     repairsService.housekeeping().catch((err) => console.error('[repairs] housekeeping failed:', err.message));
+    leaseService.housekeeping().catch((err) => console.error('[lease] housekeeping failed:', err.message));
+    notificationsService.housekeeping().catch((err) => console.error('[inbox] housekeeping failed:', err.message));
   };
   const timer = setInterval(tick, env.checkout.housekeepingMinutes * 60 * 1000);
   timer.unref();
