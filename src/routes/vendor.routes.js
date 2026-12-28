@@ -43,5 +43,7 @@ router.post('/eaas-preview', validate(eaasPreviewSchema), c.eaasPreview);
 
 router.get('/requests', c.listRequests);
 router.patch('/requests/:id/status', validate(requestStatusSchema), c.setRequestStatus);
+router.post('/requests/:id/accept', c.acceptRequest);
+router.post('/requests/:id/decline', c.declineRequest);
 
 export default router;

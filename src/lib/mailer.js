@@ -1,10 +1,30 @@
-import { Resend } from 'resend';
+// Resend's REST API called directly. The official SDK pulled in an HTML-to-text renderer we never use (and its
+// known-vulnerable parser chain); sending is a single JSON POST, so we make it ourselves with a timeout.
+const resendClient = (apiKey) => ({
+  emails: {
+    async send(payload) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) return { data: null, error: { message: body.message ?? `Resend answered ${res.status}`, statusCode: res.status } };
+        return { data: body, error: null };
+      } catch (e) {
+        return { data: null, error: { message: e.name === 'TimeoutError' ? 'Resend did not answer in time' : (e.message ?? 'Could not reach Resend') } };
+      }
+    },
+  },
+});
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export function createMailer({ apiKey, from, isProd }) {
-  const client = apiKey ? new Resend(apiKey) : null;
+  const client = apiKey ? resendClient(apiKey) : null;
 
   return {
     async sendOtp({ to, name, code, ttlMinutes }) {
@@ -69,7 +89,15 @@ export function createMailer({ apiKey, from, isProd }) {
         console.log(`[mail:dev] To ${to}: ${subject}\n  ${lines.join('\n  ')}${button ? `\n  ${button.label}: ${button.url}` : ''}`);
         return { delivered: false };
       }
-      const { error } = await client.emails.send({ from, to: Array.isArray(to) ? to : [to], subject, html, text });
+      // Resend allows only a few sends a second, and a paid order sends several in a row (customer, admin, each vendor).
+      // A rate-limited send is tried again after a short wait instead of being lost.
+      let error;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        ({ error } = await client.emails.send({ from, to: Array.isArray(to) ? to : [to], subject, html, text }));
+        const limited = error && (error.statusCode === 429 || /rate.?limit|too many/i.test(`${error.name ?? ''} ${error.message ?? ''}`));
+        if (!limited) break;
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+      }
       if (error) throw new Error(error.message ?? 'Resend rejected the email');
       return { delivered: true };
     },

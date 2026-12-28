@@ -29,6 +29,7 @@ const int = (value, fallback) => {
 
 export const env = {
   nodeEnv,
+  alertWebhookUrl: process.env.ALERT_WEBHOOK_URL ?? '', // optional: chat webhook that hears about 500 errors and crashes
   isProd,
   port: int(process.env.PORT, 4000),
   clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',

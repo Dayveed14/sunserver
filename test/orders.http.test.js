@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from '../src/utils/terms.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -25,7 +26,7 @@ describe('Paystack webhook endpoint', () => {
   const post = (body, sig) => fetch(`${base}/hook`, { method: 'POST', headers: { 'content-type': 'application/json', ...(sig ? { 'x-paystack-signature': sig } : {}) }, body });
 
   const start = async () => {
-    const co = await h.service.checkout({ id: 1, role: 'individual', email: 'c1@x.ng', fullName: 'Chi One' }, { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key() });
+    const co = await h.service.checkout({ id: 1, role: 'individual', email: 'c1@x.ng', fullName: 'Chi One' }, { items: [{ kind: 'product', id: 1, qty: 1 }], destination: h.dest, idempotencyKey: h.key(), termsVersion: TERMS_VERSION });
     return co;
   };
 

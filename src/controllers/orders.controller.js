@@ -1,13 +1,8 @@
-import { HttpError, asyncHandler } from '../lib/httpError.js';
+import { asyncHandler } from '../lib/httpError.js';
+import { destinationOf } from '../utils/destination.js';
 import { ordersService as svc } from '../services/index.js';
 import { numId, orderRef } from '../utils/params.js';
 
-// Where an order goes: what the customer typed, or else the address saved on their account.
-const destinationOf = (user, d) => {
-  if (d) return { name: d.name ?? user.fullName, phone: d.phone ?? user.phone, line: d.line, state: d.state, areaId: d.areaId };
-  if (!user.address?.line) throw new HttpError(400, 'VALIDATION_ERROR', 'Add a delivery address to your profile or choose another location.');
-  return { name: user.fullName, phone: user.phone, line: user.address.line, state: user.address.state, areaId: user.address.areaId };
-};
 
 // ---------- customer: quote, pay, track ----------
 export const quote = asyncHandler(async (req, res) => {
@@ -18,8 +13,9 @@ export const quote = asyncHandler(async (req, res) => {
 export const checkout = asyncHandler(async (req, res) => {
   const out = await svc.checkout(req.user, {
     items: req.valid.items,
-    destination: destinationOf(req.user, req.valid.destination),
+    destination: destinationOf(req.user, req.valid.destination, { forPayment: true }),
     idempotencyKey: req.get('idempotency-key'),
+    termsVersion: req.valid.termsVersion,
   });
   res.status(out.alreadyPaid ? 200 : 201).json(out);
 });

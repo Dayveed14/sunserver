@@ -32,6 +32,20 @@ export async function migrate(conn, database = 'solalium') {
       console.log(`Migrated: ${table}.${column} added.`);
     }
   };
+  // Phase 14: a vendor accepts a quote request and the customer pays it as a normal order; terms acceptance is kept on the order.
+  await addColumn('orders', 'terms_version', 'VARCHAR(20) NULL');
+  await addColumn('orders', 'terms_accepted_at', 'DATETIME NULL');
+  await addColumn('quote_requests', 'accepted_at', 'DATETIME NULL');
+  await addColumn('quote_requests', 'expires_at', 'DATETIME NULL');
+  await addColumn('quote_requests', 'order_id', 'BIGINT UNSIGNED NULL');
+  await addColumn('quote_requests', 'pay_attempt', 'TINYINT UNSIGNED NOT NULL DEFAULT 0');
+  {
+    const [[col]] = await conn.query("SELECT column_type AS t FROM information_schema.columns WHERE table_schema = ? AND table_name = 'quote_requests' AND column_name = 'status'", [database]);
+    if (col && !String(col.t).includes('accepted')) {
+      await conn.query("ALTER TABLE quote_requests MODIFY status ENUM('new','contacted','won','lost','cancelled','accepted','declined') NOT NULL DEFAULT 'new'");
+      console.log('Migrated: quote_requests.status now allows accepted and declined.');
+    }
+  }
   // Vendors who joined before registration became paid stay 'waived' (free for good).
   await addColumn('vendor_profiles', 'registration_fee_status', "ENUM('waived','unpaid','paid') NOT NULL DEFAULT 'waived'");
   await addColumn('vendor_profiles', 'registration_paid_at', 'DATETIME NULL');
@@ -39,6 +53,12 @@ export async function migrate(conn, database = 'solalium') {
   await addColumn('orders', 'service_charge', 'DECIMAL(14,2) NOT NULL DEFAULT 0');
   await addColumn('vendor_orders', 'service_charge', 'DECIMAL(14,2) NOT NULL DEFAULT 0');
   await addColumn('vendor_orders', 'commission', 'DECIMAL(14,2) NOT NULL DEFAULT 0');
+  // What the logistics partner is owed for each delivered order (the delivery fee the customer paid, passed on per order).
+  // Orders delivered before this existed stay 'none': they are not counted as debts. See sql/manual/phase13-update.sql.
+  await addColumn('vendor_orders', 'logistics_status', "ENUM('none','owed','paid') NOT NULL DEFAULT 'none'");
+  await addColumn('vendor_orders', 'delivery_vehicle', "ENUM('bike','car') NOT NULL DEFAULT 'bike'");
+  await addColumn('vendor_orders', 'logistics_amount', 'DECIMAL(14,2) NOT NULL DEFAULT 0');
+  await addColumn('vendor_orders', 'logistics_paid_at', 'DATETIME NULL');
   // Pictures can live on Cloudinary: then only the web address is kept here and the bytes are not.
   await addColumn('images', 'remote_url', 'VARCHAR(500) NULL');
   await addColumn('images', 'public_id', 'VARCHAR(200) NULL');
@@ -63,8 +83,13 @@ export async function migrate(conn, database = 'solalium') {
   }
   // Phase 9: field agents (created by the admin) run site audits for businesses.
   if (roleCol[0] && !(await conn.query("SELECT column_type AS t FROM information_schema.columns WHERE table_schema = ? AND table_name = 'users' AND column_name = 'role'", [database]))[0][0].t.includes("'field_agent'")) {
-    await conn.query("ALTER TABLE users MODIFY COLUMN role ENUM('individual','business','vendor','admin','installer','field_agent') NOT NULL");
+    await conn.query("ALTER TABLE users MODIFY COLUMN role ENUM('individual','business','vendor','admin','installer','field_agent','solar_company') NOT NULL");
     console.log('Migrated: users.role now accepts field agents.');
+  }
+  // Phase 16: solar companies sell and install from one account (and are the only ones who offer rent and Energy-as-a-Service).
+  if (roleCol[0] && !(await conn.query("SELECT column_type AS t FROM information_schema.columns WHERE table_schema = ? AND table_name = 'users' AND column_name = 'role'", [database]))[0][0].t.includes("'solar_company'")) {
+    await conn.query("ALTER TABLE users MODIFY COLUMN role ENUM('individual','business','vendor','admin','installer','field_agent','solar_company') NOT NULL");
+    console.log('Migrated: users.role now accepts solar companies.');
   }
   // Site photos and signatures are private: the public picture address refuses them.
   await addColumn('images', 'is_private', 'TINYINT(1) NOT NULL DEFAULT 0');

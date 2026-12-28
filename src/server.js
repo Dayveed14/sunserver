@@ -1,4 +1,5 @@
 import { env } from './config/env.js';
+import { alerts } from './lib/alertsInstance.js';
 import { createApp } from './app.js';
 import { pool, query } from './db/pool.js';
 import { adminService, startHousekeeping } from './services/index.js';
@@ -45,5 +46,5 @@ async function shutdown(signal) {
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', (reason) => log('error', 'unhandled promise rejection', { error: String(reason?.stack ?? reason).split('\n').slice(0, 6).join(' | ') }));
-process.on('uncaughtException', (err) => { log('error', 'uncaught exception', { error: String(err?.stack ?? err).split('\n').slice(0, 6).join(' | ') }); shutdown('uncaughtException'); });
+process.on('unhandledRejection', (reason) => { alerts.alert('unhandled promise rejection', { error: String(reason?.message ?? reason) }); log('error', 'unhandled promise rejection', { error: String(reason?.stack ?? reason).split('\n').slice(0, 6).join(' | ') }); });
+process.on('uncaughtException', (err) => { log('error', 'uncaught exception', { error: String(err?.stack ?? err).split('\n').slice(0, 6).join(' | ') }); alerts.alert('server crashed (uncaught exception)', { error: String(err?.message ?? err) }).finally(() => shutdown('uncaughtException')); });
