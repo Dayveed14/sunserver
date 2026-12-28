@@ -1,5 +1,6 @@
 import { priceDealEaas } from './eaas.js';
 import { leaseOptions } from './lease.js';
+import { ASSUMPTIONS } from './pricing.js';
 
 // The rules that connect an assessment to what vendors sell. Pure functions: no database, no HTTP.
 //
@@ -308,7 +309,12 @@ const baseOffer = { plan: null, upfront: null, monthly: null, termMonths: null, 
 
 // What the customer would pay under one plan, or null if the deal does not offer that plan.
 // `baseline` is what they pay for power today (monthly), used to show the saving.
+// Rent and Energy-as-a-Service keep the supplier owning and servicing equipment for years, so only solar companies offer them.
+// (Deals without a vendor role attached, such as in unit tests, are treated as solar companies' own.)
+export const canOfferContract = (deal) => !deal.vendorRole || deal.vendorRole === 'solar_company';
+
 export function planOffer(deal, plan, baseline, choice = {}) {
+  if ((plan === 'rent' || plan === 'eaas') && !canOfferContract(deal)) return null;
   const saving = (monthly) => Math.round(baseline.monthlyCost - monthly);
 
   if (plan === 'buy' && deal.buyPrice != null) {
@@ -351,7 +357,13 @@ export function planOffer(deal, plan, baseline, choice = {}) {
     };
   }
   if (plan === 'rent' && deal.rentMonthly != null) {
-    return { ...baseOffer, plan, upfront: deal.rentMonthly, monthly: deal.rentMonthly, monthlySaving: saving(deal.rentMonthly) };
+    // Rent: the customer is given the equipment and looks after it. A fixed term; nothing is paid for the equipment itself,
+    // only a refundable security deposit (shown as `deposit`, not as part of the price) and then the monthly rent.
+    const r = ASSUMPTIONS.financing.rent;
+    return {
+      ...baseOffer, plan, upfront: 0, deposit: Math.round(r.depositMonths * deal.rentMonthly), monthly: deal.rentMonthly, termMonths: r.termMonths,
+      totalCost: deal.rentMonthly * r.termMonths, monthlySaving: saving(deal.rentMonthly),
+    };
   }
   if (plan === 'eaas' && deal.eaasTerms) {
     // Priced from the vendor's terms for this customer: a home or a business, and how much energy they use.

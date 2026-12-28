@@ -16,6 +16,9 @@ router.post('/paystack', webhookLimiter, express.raw({ type: '*/*', limit: '200k
     secretKey: env.paystack.secretKey,
     service: {
       handleWebhook: (event) => {
+        // A payment reference is always text. Anything else (a number, an object) is not ours: acknowledge and ignore it, so it can
+        // never be matched against a payment.
+        if (event?.data?.reference !== undefined && typeof event.data.reference !== 'string') return { ignored: 'bad_reference' };
         const ref = String(event?.data?.reference ?? '');
         if (ref.startsWith(FEE_REF_PREFIX)) return registrationFeeService.handleWebhook(event);
         if (ref.startsWith(SUB_REF_PREFIX)) return subscriptionService.handleWebhook(event);

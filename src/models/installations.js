@@ -82,7 +82,7 @@ export const installationsModel = {
     });
   },
   async findPayment(reference) {
-    const rows = await query('SELECT * FROM install_payments WHERE reference = ? LIMIT 1', [reference]);
+    const rows = await query('SELECT * FROM install_payments WHERE reference = ? LIMIT 1', [String(reference)]);
     return rows[0] ? toPayment(rows[0]) : null;
   },
   async latestPayment(requestId) {
@@ -119,7 +119,7 @@ export const installationsModel = {
        FROM users u
        JOIN installer_profiles i ON i.user_id = u.id AND i.verification_status = 'verified'
        JOIN addresses a ON a.user_id = u.id
-       WHERE u.role = 'installer' AND u.status = 'active' AND u.email_verified_at IS NOT NULL`
+       WHERE u.role IN ('installer', 'solar_company') AND u.status = 'active' AND u.email_verified_at IS NOT NULL`
     );
     return rows.map((r) => ({
       id: Number(r.id), email: r.email, fullName: r.full_name, state: r.state, areaId: r.area_id, travelKm: r.travel_km == null ? null : Number(r.travel_km),

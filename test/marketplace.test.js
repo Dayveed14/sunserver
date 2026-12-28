@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import {
-  checkDealComposition, dealFit, dealSpecs, diyOptions, limits, matchDeals, planOffer,
+  checkDealComposition, dealFit, dealSpecs, diyOptions, limits, matchDeals, planOffer, plansOffered,
   qtyRange, quoteDiy, requirementFromResult, seriesCount, voltageForKva,
 } from '../src/utils/matching.js';
 import { createCatalogService } from '../src/services/catalog.service.js';
@@ -163,6 +163,17 @@ describe('deals', () => {
     assert.equal(lease.monthlySaving, 70000);
     assert.equal(planOffer(deal(), 'eaas', baseline).upfront, 0);
     assert.equal(planOffer(deal({ rentMonthly: null }), 'rent', baseline), null);
+  });
+
+  it('only solar companies offer rent and energy as a service; vendors buy and lease', () => {
+    const vendorDeal = deal({ vendorRole: 'vendor' });
+    assert.equal(planOffer(vendorDeal, 'rent', baseline), null);
+    assert.equal(planOffer(vendorDeal, 'eaas', baseline), null);
+    assert.ok(planOffer(vendorDeal, 'buy', baseline));
+    assert.ok(planOffer(vendorDeal, 'lease', baseline));
+    const solar = deal({ vendorRole: 'solar_company' });
+    assert.ok(planOffer(solar, 'rent', baseline) && planOffer(solar, 'eaas', baseline) && planOffer(solar, 'lease', baseline) && planOffer(solar, 'buy', baseline));
+    assert.deepEqual(plansOffered(vendorDeal), ['buy', 'lease']);
   });
 
   it('only matches deals that cover the need without being oversized', () => {
@@ -362,5 +373,95 @@ describe('customer offers and requests', () => {
     await assert.rejects(svc.cancel(99, requests[0].id), (e) => e.status === 404);
     await svc.cancel(7, requests[0].id);
     assert.equal(models.requests[0].status, 'cancelled');
+  });
+});
+
+describe('quote requests tell the vendor, and the customer when a vendor picks it up', () => {
+  let models, svc, catalog, events;
+  const note = { async notify(type, ctx) { events.push({ type, to: ['request_contacted', 'request_accepted', 'request_declined'].includes(type) ? ctx.request.customer.email : ctx.request.vendor.email, request: ctx.request }); } };
+  beforeEach(() => {
+    events = [];
+    models = createMarketplaceModels();
+    models.setVendor(1, 'Sun Co', 'verified');
+    models.setVendor(2, 'Volt Ltd', 'verified');
+    models.addAssessment(10, 7, {
+      segment: 'home', supplyBand: 'B', disco: { id: 'aedc', name: 'AEDC' }, usage: { kwhPerDay: 3, connectedKw: 1.2 },
+      solar: { kwp: 0.75, inverterKva: 1.5, batteryKwh: 2.5, monthlyMaintenance: 2000 }, current: { monthlyCost: 100000 },
+      options: { buy: { key: 'buy' }, lease: { key: 'lease' }, rent: { key: 'rent' }, eaas: { key: 'eaas' } },
+    });
+    svc = createOffersService({ ...models, notifier: note, config: { requireVerified: false } });
+    catalog = createCatalogService({ ...models, notifier: note });
+  });
+  const mk = (vendorId, category, rating, voltage) => models.productsModel.create(vendorId, { category, name: `${category} ${rating}`, rating, systemVoltage: voltage ?? null, price: 100000, inStock: true, status: 'active' });
+
+  it('a request split over two vendors alerts each vendor once, about their own request', async () => {
+    const panel = await mk(1, 'panel', 750); const inverter = await mk(1, 'inverter', 1.5, 12); const battery = await mk(2, 'battery', 2.4, 12);
+    const out = await svc.createRequests(7, 10, { kind: 'diy', items: [{ productId: panel, qty: 1 }, { productId: inverter, qty: 1 }, { productId: battery, qty: 1 }] });
+    assert.equal(out.requests.length, 2);
+    assert.deepEqual(events.map((e) => [e.type, e.to]).sort(), [['request_new', 'v1@x.ng'], ['request_new', 'v2@x.ng']]);
+    assert.ok(events.every((e) => e.request.customer.fullName === 'Customer 7'));
+  });
+
+  it('a duplicate request is refused and does not alert again', async () => {
+    const panel = await mk(1, 'panel', 750); const inverter = await mk(1, 'inverter', 1.5, 12); const battery = await mk(1, 'battery', 2.4, 12);
+    const items = [{ productId: panel, qty: 1 }, { productId: inverter, qty: 1 }, { productId: battery, qty: 1 }];
+    await svc.createRequests(7, 10, { kind: 'diy', items });
+    await assert.rejects(svc.createRequests(7, 10, { kind: 'diy', items }), (e) => e.code === 'ALREADY_REQUESTED');
+    assert.equal(events.length, 1);
+  });
+
+  it('cancelling alerts the vendor; a second cancel does not', async () => {
+    const panel = await mk(1, 'panel', 750); const inverter = await mk(1, 'inverter', 1.5, 12); const battery = await mk(1, 'battery', 2.4, 12);
+    const out = await svc.createRequests(7, 10, { kind: 'diy', items: [{ productId: panel, qty: 1 }, { productId: inverter, qty: 1 }, { productId: battery, qty: 1 }] });
+    events.length = 0;
+    await svc.cancel(7, out.requests[0].id);
+    assert.deepEqual(events.map((e) => e.type), ['request_cancelled']);
+    await assert.rejects(svc.cancel(7, out.requests[0].id), (e) => e.status === 404);
+    assert.equal(events.length, 1);
+  });
+
+  it('"mark contacted" tells the customer once; won, lost and repeat taps stay quiet; another vendor cannot trigger it', async () => {
+    const panel = await mk(1, 'panel', 750); const inverter = await mk(1, 'inverter', 1.5, 12); const battery = await mk(1, 'battery', 2.4, 12);
+    const out = await svc.createRequests(7, 10, { kind: 'diy', items: [{ productId: panel, qty: 1 }, { productId: inverter, qty: 1 }, { productId: battery, qty: 1 }] });
+    events.length = 0;
+    await assert.rejects(catalog.setRequestStatus(2, out.requests[0].id, 'contacted'), (e) => e.status === 404);
+    assert.equal(events.length, 0);
+    await catalog.setRequestStatus(1, out.requests[0].id, 'contacted');
+    await catalog.setRequestStatus(1, out.requests[0].id, 'contacted');
+    await catalog.setRequestStatus(1, out.requests[0].id, 'won');
+    await catalog.setRequestStatus(1, out.requests[0].id, 'lost');
+    assert.deepEqual(events.map((e) => [e.type, e.to]), [['request_contacted', 'c7@x.ng']]);
+  });
+
+  it('the vendor accepts a buy request: the customer is told and the request becomes payable', async () => {
+    const panel = await mk(1, 'panel', 750); const inverter = await mk(1, 'inverter', 1.5, 12); const battery = await mk(1, 'battery', 2.4, 12);
+    const out = await svc.createRequests(7, 10, { kind: 'diy', items: [{ productId: panel, qty: 1 }, { productId: inverter, qty: 1 }, { productId: battery, qty: 1 }] });
+    events.length = 0;
+    await assert.rejects(catalog.acceptRequest(2, out.requests[0].id), (e) => e.status === 404);
+    await catalog.acceptRequest(1, out.requests[0].id);
+    assert.deepEqual(events.map((e) => [e.type, e.to]), [['request_accepted', 'c7@x.ng']]);
+    assert.equal(models.requests[0].status, 'accepted');
+    await assert.rejects(catalog.acceptRequest(1, out.requests[0].id), (e) => e.code === 'NOT_PAYABLE');
+    assert.equal(events.length, 1);
+  });
+
+  it('declining tells the customer; a lease request cannot be given a payment link yet', async () => {
+    const panel = await mk(1, 'panel', 750); const inverter = await mk(1, 'inverter', 1.5, 12); const battery = await mk(1, 'battery', 2.4, 12);
+    const out = await svc.createRequests(7, 10, { kind: 'diy', items: [{ productId: panel, qty: 1 }, { productId: inverter, qty: 1 }, { productId: battery, qty: 1 }] });
+    events.length = 0;
+    await catalog.declineRequest(1, out.requests[0].id);
+    assert.deepEqual(events.map((e) => [e.type, e.to]), [['request_declined', 'c7@x.ng']]);
+    models.requests.push({ id: 99, customerId: 7, vendorId: 1, kind: 'deal', plan: 'lease', status: 'new' });
+    await assert.rejects(catalog.acceptRequest(1, 99), (e) => e.code === 'NOT_PAYABLE');
+  });
+
+  it('a failing notifier never undoes the request', async () => {
+    const boom = { async notify() { throw new Error('mail down'); } };
+    const quiet = createOffersService({ ...models, notifier: boom, config: { requireVerified: false } });
+    const panel = await mk(1, 'panel', 750); const inverter = await mk(1, 'inverter', 1.5, 12); const battery = await mk(1, 'battery', 2.4, 12);
+    const realError = console.error; console.error = () => {};
+    const out = await quiet.createRequests(7, 10, { kind: 'diy', items: [{ productId: panel, qty: 1 }, { productId: inverter, qty: 1 }, { productId: battery, qty: 1 }] });
+    console.error = realError;
+    assert.equal(out.requests.length, 1);
   });
 });

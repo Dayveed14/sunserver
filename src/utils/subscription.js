@@ -22,7 +22,9 @@ export function stateOf({ vendorType, paidUntil }, rules = FEE_RULES, now = new 
 // New paid-up date after a payment (or a gift of days): counted from today, or from the old date if that is still in the future.
 export function extend(currentPaidUntil, days, now = new Date()) {
   const base = currentPaidUntil && new Date(currentPaidUntil) > now ? new Date(currentPaidUntil) : now;
-  return new Date(base.getTime() + days * DAY);
+  // Whole seconds only: MySQL 8 rounds a fractional second up when it stores a DATETIME, MariaDB cuts it off, so keeping
+  // milliseconds made "90 days left" read 91 on one and 90 on the other.
+  return new Date(Math.floor((base.getTime() + days * DAY) / 1000) * 1000);
 }
 
 const pad = (n) => String(n).padStart(2, '0');

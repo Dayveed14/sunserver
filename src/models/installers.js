@@ -24,7 +24,7 @@ export const installersModel = {
               (SELECT COUNT(*) FROM installer_references r WHERE r.user_id = i.user_id) AS refs,
               (SELECT COUNT(*) FROM installer_references r WHERE r.user_id = i.user_id AND r.called_at IS NOT NULL) AS refs_called
        FROM installer_profiles i JOIN users u ON u.id = i.user_id LEFT JOIN addresses a ON a.user_id = u.id
-       WHERE ${where}
+       WHERE u.role = 'installer' AND ${where}
        ORDER BY (i.verification_status = 'pending' AND i.registration_submitted_at IS NOT NULL) DESC, i.created_at DESC LIMIT 200`,
       status && !['pending', 'draft'].includes(status) ? [status] : []
     );
@@ -54,6 +54,13 @@ export const installersModel = {
     const r = rows[0];
     if (!r) return null;
     return { id: Number(r.id), answers: typeof r.answers === 'string' ? JSON.parse(r.answers) : r.answers, score: Number(r.score), total: Number(r.total), createdAt: r.created_at };
+  },
+  // What an installer (or a solar company's install side) has on: jobs in progress and jobs done.
+  async jobCounts(userId) {
+    const rows = await query(
+      `SELECT SUM(status IN ('assigned','on_the_way','on_site','in_progress','installer_done')) AS active, SUM(status = 'completed') AS completed
+       FROM install_requests WHERE installer_id = ?`, [userId]);
+    return { active: Number(rows[0]?.active ?? 0), completed: Number(rows[0]?.completed ?? 0) };
   },
   async attemptCount(userId) {
     const rows = await query('SELECT COUNT(*) AS n FROM installer_quiz_attempts WHERE user_id = ?', [userId]);

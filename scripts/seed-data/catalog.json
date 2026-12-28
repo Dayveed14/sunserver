@@ -1,0 +1,794 @@
+{
+ "products": [
+  {
+   "slug": "panel-jinko-550",
+   "category": "panel",
+   "name": "Tiger Neo 550W Mono Panel",
+   "brand": "Jinko Solar",
+   "rating": 550,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 135000,
+   "warrantyYears": 12,
+   "description": "550W N-type monocrystalline panel. High efficiency, good in Nigerian heat and low light."
+  },
+  {
+   "slug": "panel-longi-550",
+   "category": "panel",
+   "name": "Hi-MO 5 550W Mono Panel",
+   "brand": "LONGi",
+   "rating": 550,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 138000,
+   "warrantyYears": 12,
+   "description": "550W half-cut monocrystalline panel with 25-year performance warranty."
+  },
+  {
+   "slug": "panel-canadian-450",
+   "category": "panel",
+   "name": "HiKu 450W Mono Panel",
+   "brand": "Canadian Solar",
+   "rating": 450,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 112000,
+   "warrantyYears": 12,
+   "description": "450W monocrystalline panel, a reliable all-rounder for homes and shops."
+  },
+  {
+   "slug": "panel-trina-600",
+   "category": "panel",
+   "name": "Vertex 600W Mono Panel",
+   "brand": "Trina Solar",
+   "rating": 600,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 152000,
+   "warrantyYears": 12,
+   "description": "600W large-format panel for bigger systems. Fewer panels, less roof work."
+  },
+  {
+   "slug": "panel-risen-400",
+   "category": "panel",
+   "name": "Titan 400W Mono Panel",
+   "brand": "Risen Energy",
+   "rating": 400,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 98000,
+   "warrantyYears": 10,
+   "description": "400W monocrystalline panel for compact starter systems."
+  },
+  {
+   "slug": "inv-felicity-1000",
+   "category": "inverter",
+   "name": "IVEM 1kVA Inverter 12V",
+   "brand": "Felicity Solar",
+   "rating": 1,
+   "systemVoltage": 12,
+   "batteryType": null,
+   "price": 195000,
+   "warrantyYears": 2,
+   "description": "1kVA pure sine wave inverter with built-in charger. Lights, fans, TV, decoder and phone charging for a small home."
+  },
+  {
+   "slug": "inv-felicity-1500",
+   "category": "inverter",
+   "name": "IVEM 1.5kVA Hybrid Inverter 24V",
+   "brand": "Felicity Solar",
+   "rating": 1.5,
+   "systemVoltage": 24,
+   "batteryType": null,
+   "price": 265000,
+   "warrantyYears": 2,
+   "description": "1.5kVA pure sine wave hybrid inverter with built-in MPPT charger. Ideal for lights, fans, TV and laptops."
+  },
+  {
+   "slug": "inv-growatt-3500",
+   "category": "inverter",
+   "name": "SPF 3500ES 3.5kVA Hybrid Inverter 24V",
+   "brand": "Growatt",
+   "rating": 3.5,
+   "systemVoltage": 24,
+   "batteryType": null,
+   "price": 520000,
+   "warrantyYears": 3,
+   "description": "3.5kVA off-grid hybrid inverter with MPPT. Runs a fridge, TV, lights and a small AC."
+  },
+  {
+   "slug": "inv-growatt-5000",
+   "category": "inverter",
+   "name": "SPF 5000ES 5kVA Hybrid Inverter 48V",
+   "brand": "Growatt",
+   "rating": 5,
+   "systemVoltage": 48,
+   "batteryType": null,
+   "price": 780000,
+   "warrantyYears": 3,
+   "description": "5kVA 48V hybrid inverter with 80A MPPT. The popular choice for a full home."
+  },
+  {
+   "slug": "inv-deye-8000",
+   "category": "inverter",
+   "name": "SUN-8K Hybrid Inverter 8kVA 48V",
+   "brand": "Deye",
+   "rating": 8,
+   "systemVoltage": 48,
+   "batteryType": null,
+   "price": 1650000,
+   "warrantyYears": 5,
+   "description": "8kVA hybrid inverter, expandable, with Wi-Fi monitoring. For large homes and estates."
+  },
+  {
+   "slug": "inv-mustpv-10000",
+   "category": "inverter",
+   "name": "PH1800 10kVA Inverter 48V",
+   "brand": "Must",
+   "rating": 10,
+   "systemVoltage": 48,
+   "batteryType": null,
+   "price": 1900000,
+   "warrantyYears": 3,
+   "description": "10kVA 48V inverter for shops, clinics and small businesses."
+  },
+  {
+   "slug": "bat-luminous-12-100",
+   "category": "battery",
+   "name": "12V 100Ah Gel Battery",
+   "brand": "Luminous",
+   "rating": 1.2,
+   "systemVoltage": 12,
+   "batteryType": "gel",
+   "price": 170000,
+   "warrantyYears": 2,
+   "description": "Deep-cycle sealed gel battery, maintenance free. A good first battery for small systems."
+  },
+  {
+   "slug": "bat-luminous-12-200",
+   "category": "battery",
+   "name": "12V 200Ah Gel Battery",
+   "brand": "Luminous",
+   "rating": 2.4,
+   "systemVoltage": 12,
+   "batteryType": "gel",
+   "price": 310000,
+   "warrantyYears": 2,
+   "description": "Deep-cycle sealed gel battery. Maintenance free. Use in pairs on 24V systems."
+  },
+  {
+   "slug": "bat-rhino-12-220",
+   "category": "battery",
+   "name": "12V 220Ah Tubular Battery",
+   "brand": "Rhino",
+   "rating": 2.64,
+   "systemVoltage": 12,
+   "batteryType": "tubular",
+   "price": 295000,
+   "warrantyYears": 2,
+   "description": "Tubular plate deep-cycle battery. Tough, long life, widely serviced."
+  },
+  {
+   "slug": "bat-pylontech-3550",
+   "category": "battery",
+   "name": "US3000C 3.55kWh Lithium Battery 48V",
+   "brand": "Pylontech",
+   "rating": 3.55,
+   "systemVoltage": 48,
+   "batteryType": "lithium",
+   "price": 1450000,
+   "warrantyYears": 5,
+   "description": "LiFePO4 rack battery, 6000+ cycles, stackable. Includes BMS and communication cable."
+  },
+  {
+   "slug": "bat-felicity-5120",
+   "category": "battery",
+   "name": "LPBF 5.12kWh Lithium Battery 48V",
+   "brand": "Felicity Solar",
+   "rating": 5.12,
+   "systemVoltage": 48,
+   "batteryType": "lithium",
+   "price": 1950000,
+   "warrantyYears": 5,
+   "description": "LiFePO4 100Ah 48V wall or rack battery with smart BMS."
+  },
+  {
+   "slug": "bat-felicity-24-2560",
+   "category": "battery",
+   "name": "LPBA 2.56kWh Lithium Battery 24V",
+   "brand": "Felicity Solar",
+   "rating": 2.56,
+   "systemVoltage": 24,
+   "batteryType": "lithium",
+   "price": 1050000,
+   "warrantyYears": 5,
+   "description": "LiFePO4 24V 100Ah battery for smaller lithium systems."
+  },
+  {
+   "slug": "ctl-epever-60",
+   "category": "controller",
+   "name": "Tracer 6415AN 60A MPPT Controller",
+   "brand": "EPEver",
+   "rating": 60,
+   "systemVoltage": 48,
+   "batteryType": null,
+   "price": 135000,
+   "warrantyYears": 2,
+   "description": "60A MPPT charge controller, 12/24/48V auto detect, LCD display."
+  },
+  {
+   "slug": "ctl-pwm-30",
+   "category": "controller",
+   "name": "30A PWM Charge Controller",
+   "brand": "Generic",
+   "rating": 30,
+   "systemVoltage": 12,
+   "batteryType": null,
+   "price": 28000,
+   "warrantyYears": 1,
+   "description": "30A PWM controller with dual USB. For small 12V systems."
+  },
+  {
+   "slug": "mnt-roof-4",
+   "category": "mounting",
+   "name": "Aluminium Roof Rail Kit (4 panels)",
+   "brand": "SolarFix",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 85000,
+   "warrantyYears": 5,
+   "description": "Anodised aluminium rails, hooks and clamps for 4 panels on a roof."
+  },
+  {
+   "slug": "mnt-ground-6",
+   "category": "mounting",
+   "name": "Ground Mount Frame (6 panels)",
+   "brand": "SolarFix",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 165000,
+   "warrantyYears": 5,
+   "description": "Galvanised steel ground frame for 6 panels, adjustable tilt."
+  },
+  {
+   "slug": "cab-6mm-100",
+   "category": "cable",
+   "name": "6mm² Solar DC Cable 100m (Red/Black)",
+   "brand": "Helukabel",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 95000,
+   "warrantyYears": 2,
+   "description": "Double insulated UV resistant solar cable, 100m roll."
+  },
+  {
+   "slug": "con-mc4-10",
+   "category": "connector",
+   "name": "MC4 Connector Pairs (10 pack)",
+   "brand": "Stäubli",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 6500,
+   "warrantyYears": 1,
+   "description": "Weatherproof MC4 male/female connectors, 10 pairs."
+  },
+  {
+   "slug": "prot-dc-63",
+   "category": "protection",
+   "name": "63A DC Circuit Breaker 2-Pole",
+   "brand": "Schneider",
+   "rating": 63,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 9500,
+   "warrantyYears": 2,
+   "description": "DC rated 2-pole breaker for battery and PV protection."
+  },
+  {
+   "slug": "spd-dc",
+   "category": "surge_protection",
+   "name": "DC Surge Protection Device 1000V",
+   "brand": "Dehn",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 18500,
+   "warrantyYears": 2,
+   "description": "Type 2 DC surge protector for PV strings."
+  },
+  {
+   "slug": "dist-combiner",
+   "category": "distribution",
+   "name": "PV Combiner Box 2-in 1-out",
+   "brand": "SolarFix",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 42000,
+   "warrantyYears": 2,
+   "description": "IP65 combiner box with breakers and surge protection fitted."
+  },
+  {
+   "slug": "earth-kit",
+   "category": "earthing",
+   "name": "Earthing & Lightning Protection Kit",
+   "brand": "Dehn",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 35000,
+   "warrantyYears": 2,
+   "description": "Copper earth rod, clamps and 16mm² earth cable."
+  },
+  {
+   "slug": "meter-smart",
+   "category": "meter",
+   "name": "Smart Energy Meter (single phase)",
+   "brand": "Eastron",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 28000,
+   "warrantyYears": 2,
+   "description": "Measures energy in and out, with Wi-Fi reporting."
+  },
+  {
+   "slug": "mon-wifi",
+   "category": "monitoring",
+   "name": "Wi-Fi Monitoring Dongle",
+   "brand": "Growatt",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 24000,
+   "warrantyYears": 1,
+   "description": "Watch your solar production and battery on your phone."
+  },
+  {
+   "slug": "ats-63",
+   "category": "transfer_switch",
+   "name": "63A Automatic Transfer Switch",
+   "brand": "Chint",
+   "rating": 63,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 22000,
+   "warrantyYears": 2,
+   "description": "Switches between solar, grid and generator automatically."
+  },
+  {
+   "slug": "ems-load",
+   "category": "energy_management",
+   "name": "Smart Load Controller",
+   "brand": "Shelly",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 65000,
+   "warrantyYears": 2,
+   "description": "Schedules heavy loads like water heaters to run on spare solar power."
+  },
+  {
+   "slug": "port-jackery-1000",
+   "category": "portable_power",
+   "name": "Explorer 1000 Portable Power Station",
+   "brand": "Jackery",
+   "rating": 1.0,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 950000,
+   "warrantyYears": 2,
+   "description": "1kWh portable power station with solar input. Camping, shops and backup."
+  },
+  {
+   "slug": "gen-dual-3500",
+   "category": "generator",
+   "name": "Dual Fuel Generator 3.5kVA",
+   "brand": "Honda",
+   "rating": 3.5,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 520000,
+   "warrantyYears": 1,
+   "description": "Quiet petrol/gas generator, a good partner for a solar system."
+  },
+  {
+   "slug": "pump-750",
+   "category": "pump",
+   "name": "Solar Surface Water Pump 750W",
+   "brand": "Lorentz",
+   "rating": 750,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 340000,
+   "warrantyYears": 2,
+   "description": "Solar water pump for boreholes and tanks, with controller."
+  },
+  {
+   "slug": "street-60",
+   "category": "streetlight",
+   "name": "60W All-in-One Solar Streetlight",
+   "brand": "Sresky",
+   "rating": 60,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 95000,
+   "warrantyYears": 3,
+   "description": "Integrated panel, battery and LED. Motion sensor, dusk-to-dawn."
+  },
+  {
+   "slug": "light-100",
+   "category": "lighting",
+   "name": "100W Solar Flood Light with Remote",
+   "brand": "Sresky",
+   "rating": 100,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 28000,
+   "warrantyYears": 1,
+   "description": "IP66 solar flood light with remote control, ideal for compounds and shops."
+  },
+  {
+   "slug": "kit-1kwp",
+   "category": "kit",
+   "name": "Solar Home Kit 1kWp",
+   "brand": "Felicity Solar",
+   "rating": 1,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 620000,
+   "warrantyYears": 2,
+   "description": "Panels, inverter, battery and wiring in one box. Quick to install."
+  },
+  {
+   "slug": "acc-clean",
+   "category": "accessory",
+   "name": "Solar Panel Cleaning Kit",
+   "brand": "SolarFix",
+   "rating": null,
+   "systemVoltage": null,
+   "batteryType": null,
+   "price": 14000,
+   "warrantyYears": 0,
+   "description": "Extendable brush, squeegee and soft cloths for panel cleaning."
+  }
+ ],
+ "deals": [
+  {
+   "slug": "deal-small-lite",
+   "title": "Small Home Lite 1kVA",
+   "description": "Made for a one or two room home: lights, fans, TV, decoder and phone charging. Our most affordable solar system, a good first step off the generator.",
+   "parts": [
+    [
+     "inv-felicity-1000",
+     1
+    ],
+    [
+     "bat-luminous-12-100",
+     2
+    ],
+    [
+     "panel-jinko-550",
+     2
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     45000
+    ]
+   ],
+   "lease": true,
+   "rent": true,
+   "eaas": null,
+   "warrantyYears": 3,
+   "always": true
+  },
+  {
+   "slug": "deal-small-plus",
+   "title": "Small Home Plus 1.5kVA",
+   "description": "For a small flat or two-bedroom home: add a fridge or a small freezer to your lights, fans and TV. Gel batteries keep the price low.",
+   "parts": [
+    [
+     "inv-felicity-1500",
+     1
+    ],
+    [
+     "bat-luminous-12-100",
+     2
+    ],
+    [
+     "panel-jinko-550",
+     2
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     60000
+    ]
+   ],
+   "lease": true,
+   "rent": true,
+   "eaas": null,
+   "warrantyYears": 3,
+   "always": true
+  },
+  {
+   "slug": "deal-small-lithium",
+   "title": "Small Home Lithium 1.5kVA",
+   "description": "The long-life option for a small home: a lithium battery that lasts years longer, lighter and with more usable power than gel. Runs a fridge, TV, lights and fans.",
+   "parts": [
+    [
+     "inv-felicity-1500",
+     1
+    ],
+    [
+     "bat-felicity-24-2560",
+     1
+    ],
+    [
+     "panel-longi-550",
+     2
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     80000
+    ]
+   ],
+   "lease": true,
+   "rent": true,
+   "eaas": null,
+   "warrantyYears": 5,
+   "always": true
+  },
+  {
+   "slug": "deal-starter",
+   "title": "Starter Home Backup 1.5kVA",
+   "description": "Lights, fans, TV and phone charging through NEPA outages. The cheapest way to start with solar.",
+   "parts": [
+    [
+     "inv-felicity-1500",
+     1
+    ],
+    [
+     "bat-luminous-12-200",
+     2
+    ],
+    [
+     "panel-risen-400",
+     4
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     70000
+    ]
+   ],
+   "lease": true,
+   "rent": true,
+   "eaas": null,
+   "warrantyYears": 5,
+   "always": false
+  },
+  {
+   "slug": "deal-shop",
+   "title": "Shop Essentials 3.5kVA",
+   "description": "Keeps a small shop running: lights, fridge, POS and a fan. Tubular batteries for long life at a friendly price.",
+   "parts": [
+    [
+     "inv-growatt-3500",
+     1
+    ],
+    [
+     "bat-rhino-12-220",
+     4
+    ],
+    [
+     "panel-canadian-450",
+     6
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     110000
+    ]
+   ],
+   "lease": true,
+   "rent": true,
+   "eaas": null,
+   "warrantyYears": 5,
+   "always": false
+  },
+  {
+   "slug": "deal-family",
+   "title": "Family Comfort 5kVA Lithium",
+   "description": "A full-home system with lithium storage: fridge, freezer, TV, lights and a small AC.",
+   "parts": [
+    [
+     "inv-growatt-5000",
+     1
+    ],
+    [
+     "bat-pylontech-3550",
+     2
+    ],
+    [
+     "panel-jinko-550",
+     8
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     150000
+    ]
+   ],
+   "lease": true,
+   "rent": true,
+   "eaas": {
+    "tenor": 36,
+    "ret": 24,
+    "inst": 150000
+   },
+   "warrantyYears": 5,
+   "always": false
+  },
+  {
+   "slug": "deal-family-plus",
+   "title": "Family Plus 5kVA Max Storage",
+   "description": "More battery for long nights and heavier use. Runs most of the house on a good day.",
+   "parts": [
+    [
+     "inv-growatt-5000",
+     1
+    ],
+    [
+     "bat-felicity-5120",
+     2
+    ],
+    [
+     "panel-longi-550",
+     10
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     170000
+    ]
+   ],
+   "lease": true,
+   "rent": false,
+   "eaas": {
+    "tenor": 48,
+    "ret": 24,
+    "inst": 180000
+   },
+   "warrantyYears": 5,
+   "always": false
+  },
+  {
+   "slug": "deal-estate",
+   "title": "Estate Power 8kVA",
+   "description": "For large homes and duplexes: air conditioners, pumps and everything else, with room to grow.",
+   "parts": [
+    [
+     "inv-deye-8000",
+     1
+    ],
+    [
+     "bat-pylontech-3550",
+     4
+    ],
+    [
+     "panel-jinko-550",
+     12
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     230000
+    ]
+   ],
+   "lease": true,
+   "rent": false,
+   "eaas": {
+    "tenor": 60,
+    "ret": 22,
+    "inst": 250000
+   },
+   "warrantyYears": 10,
+   "always": false
+  },
+  {
+   "slug": "deal-business",
+   "title": "Business Pro 10kVA",
+   "description": "Clinics, offices and small factories: reliable day-and-night power that cuts the diesel bill.",
+   "parts": [
+    [
+     "inv-mustpv-10000",
+     1
+    ],
+    [
+     "bat-felicity-5120",
+     4
+    ],
+    [
+     "panel-trina-600",
+     16
+    ]
+   ],
+   "extras": [
+    [
+     "Cables, breakers and mounting kit",
+     1,
+     300000
+    ]
+   ],
+   "lease": true,
+   "rent": false,
+   "eaas": {
+    "tenor": 60,
+    "ret": 22,
+    "inst": 350000
+   },
+   "warrantyYears": 10,
+   "always": false
+  },
+  {
+   "slug": "deal-install-kit",
+   "title": "Installation Essentials Kit",
+   "description": "Everything for a safe install: cable, connectors, breakers, surge protection, combiner box and earthing.",
+   "parts": [
+    [
+     "cab-6mm-100",
+     1
+    ],
+    [
+     "con-mc4-10",
+     2
+    ],
+    [
+     "prot-dc-63",
+     2
+    ],
+    [
+     "spd-dc",
+     1
+    ],
+    [
+     "dist-combiner",
+     1
+    ],
+    [
+     "earth-kit",
+     1
+    ]
+   ],
+   "extras": [],
+   "lease": false,
+   "rent": false,
+   "eaas": null,
+   "warrantyYears": 2,
+   "always": false
+  }
+ ]
+}

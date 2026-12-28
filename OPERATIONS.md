@@ -56,6 +56,9 @@ Run `NODE_ENV=production npm run check:env` with your real settings. It prints w
 - Set up a free uptime monitor (UptimeRobot, Better Stack) on `https://<your-render-app>.onrender.com/api/ready`. It returns 200 only when the database answers, 503 otherwise. Alert your phone and email.
 - Render free instances sleep when idle: the first request after a quiet period is slow. A monitor pinging every 5 minutes keeps it awake, or use a paid instance before launch.
 - Watch weekly: Render logs for `"level":"error"`, Paystack dashboard for failed webhooks, the admin Activity page.
+- **Error alerts to chat:** set `ALERT_WEBHOOK_URL` on Render to a Slack/Discord incoming-webhook URL. Every 500 error, unhandled rejection and crash then posts one message (route, error text, request id; no personal data), and the same problem is sent at most once every 5 minutes. Unset, nothing is sent.
+- **Uptime monitor checklist:** two monitors, 5-minute interval, alert by email and phone: `/api/ready` (database answers) and the site itself on Vercel. Add a keyword monitor on `/api/ready` for `"ok":true`. Keep Render's own deploy-failed and crash emails on.
+- **Error tracking beyond logs:** if you want grouped errors with stack traces, add Sentry (free tier): create a Node project, `npm i @sentry/node`, call `Sentry.init({ dsn })` first thing in `src/server.js` and `Sentry.setupExpressErrorHandler(app)` before `errorHandler`; add `@sentry/react` in the client `main.jsx`. Not installed by default so there is one less dependency to patch.
 - Payment problems email `ADMIN_NOTIFY_EMAIL` (for example a second payment for an order already paid is flagged for refund).
 
 ## 5. Backups and recovery

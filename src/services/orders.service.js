@@ -1,9 +1,11 @@
+import { DELIVERY_RULES, vehicleFor } from '../utils/delivery.js';
 import crypto from 'node:crypto';
 import { HttpError } from '../lib/httpError.js';
 import { estimateDelivery, latestOf, SLA_RULES } from '../utils/sla.js';
 import { findArea, stateName } from '../utils/areas.js';
 import { FEE_RULES, customerServiceCharge, vendorCommission } from '../utils/fees.js';
 import { ACTIONS, STATUS_LABEL, buildTimeline } from '../utils/lifecycle.js';
+import { TERMS_VERSION } from '../utils/terms.js';
 
 const REF_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const randomCode = (n) => Array.from(crypto.randomBytes(n), (b) => REF_ALPHABET[b % REF_ALPHABET.length]).join('');
@@ -14,14 +16,30 @@ const bad = (code, message, details, status = 400) => new HttpError(status, code
 
 // Everything about buying: pricing a cart, taking payment, and moving each vendor's part of an order to the customer.
 // Models, Paystack and the notifier are injected, so the rules can be tested without a database or the internet.
-export function createOrdersService({ productsModel, dealsModel, ordersModel, feesService, paystack, notifier, config, feeRules = FEE_RULES, sla = SLA_RULES, now = () => new Date() }) {
+export function createOrdersService({ productsModel, dealsModel, ordersModel, feesService, paystack, notifier, config, feeRules = FEE_RULES, deliveryRules = DELIVERY_RULES, sla = SLA_RULES, now = () => new Date() }) {
+  // Lease plans hook in after the service is built (the lease service needs this one to exist first).
+  let leaseHooks = null;
+
+  // A lease deposit order: the same delivery and the same flow, but what is paid now is the deposit plus delivery,
+  // with no separate service charge (the platform's fee is taken from the vendor on every lease payment instead).
+  function leasePricing(q, lease) {
+    if (q.parts.length !== 1) throw bad('VALIDATION_ERROR', 'A lease plan is for one package from one vendor.');
+    const [p] = q.parts;
+    const held = lease.heldDeposit ?? 0; // a refundable deposit is kept by the platform: it is neither the vendor's money nor our fee
+    const what = { lease: 'lease deposit', eaas: 'energy service set-up and deposit', rent: 'rental deposit' }[lease.kind ?? 'lease'];
+    const line = { ...p.items[0], name: `${p.items[0].name} (${what})`, qty: 1, unitPrice: lease.deposit, lineTotal: lease.deposit };
+    const part = { ...p, subtotal: lease.deposit, serviceCharge: 0, commission: Math.round((lease.deposit - held) * (lease.commissionPct ?? feeRules.leaseCommissionPct)) + held, items: [line] };
+    return { ...q, lines: [line], parts: [part], subtotal: lease.deposit, serviceCharge: 0, total: lease.deposit + q.deliveryFee };
+  }
+
   const visible = (vendorVerification) => (config.requireVerified ? vendorVerification === 'verified' : vendorVerification !== 'rejected');
 
   // ---------- pricing a cart ----------
 
   // Turns the cart into priced lines, one delivery fee per vendor, and a delivery time. Prices always come from the
   // database, never from what the browser sent.
-  async function quote(user, { items, destination }) {
+  // `forContract`: a lease, energy-as-a-service or rent order. The deal need not have an outright buy price; leasePricing() sets what is paid.
+  async function quote(user, { items, destination, forContract = false }) {
     if (user.role !== 'individual' && user.role !== 'business') {
       throw bad('FORBIDDEN', 'Switch to a shopping account (individual or business) to place an order.', null, 403);
     }
@@ -50,20 +68,23 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
       if (!src) { problem('This item is no longer available.'); continue; }
       let unitPrice;
       let name;
+      let loads = [];
       if (l.kind === 'product') {
         if (src.status !== 'active' || !src.inStock || !visible(src.vendorVerification) || src.vendorSubscriptionOk === false) { problem(`${src.name} is not available right now.`); continue; }
         unitPrice = src.price;
+        loads = [{ category: src.category, qty: l.qty }];
         name = src.brand ? `${src.brand} ${src.name}` : src.name;
       } else {
-        if (src.buyPrice == null || src.items.some((i) => i.productStatus === 'archived')) { problem(`${src.title} cannot be bought outright right now.`); continue; }
-        unitPrice = src.buyPrice;
+        if ((src.buyPrice == null && !forContract) || src.items.some((i) => i.productStatus === 'archived')) { problem(`${src.title} cannot be bought outright right now.`); continue; }
+        loads = src.items.map((i) => ({ category: i.category, qty: i.qty * l.qty }));
+        unitPrice = src.buyPrice ?? src.items.reduce((s, i) => s + i.price * i.qty, 0); // a contract-only deal: the equipment's list value; leasePricing replaces it
         name = src.title;
       }
       if (!src.vendorState || !src.vendorArea) { problem(`${src.vendorName} has not set a pickup location yet.`); continue; }
       if (src.vendorState !== destination.state) { problem(`${src.vendorName} does not deliver to ${stateName(destination.state)}.`); continue; }
       priced.push({
         kind: l.kind, refId: src.id, name, imageId: src.imageId ?? null, imageUrl: src.imageUrl ?? null, qty: l.qty,
-        unitPrice, lineTotal: unitPrice * l.qty, vendorId: src.vendorId, vendorName: src.vendorName, vendorState: src.vendorState, vendorArea: src.vendorArea,
+        unitPrice, lineTotal: unitPrice * l.qty, loads, vendorId: src.vendorId, vendorName: src.vendorName, vendorState: src.vendorState, vendorArea: src.vendorArea,
       });
     }
     if (issues.length) throw bad('CART_ISSUES', 'Some items in your cart can no longer be bought for this address.', { issues }, 409);
@@ -72,11 +93,13 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     // One delivery fee per vendor, from where that vendor is to where the customer is.
     const byVendor = new Map();
     for (const l of priced) {
-      const v = byVendor.get(l.vendorId) ?? { vendorId: l.vendorId, vendorName: l.vendorName, state: l.vendorState, areaId: l.vendorArea, lines: [], subtotal: 0 };
+      const v = byVendor.get(l.vendorId) ?? { vendorId: l.vendorId, vendorName: l.vendorName, state: l.vendorState, areaId: l.vendorArea, lines: [], loads: [], subtotal: 0 };
       v.lines.push(l);
+      v.loads.push(...l.loads);
       v.subtotal += l.lineTotal;
       byVendor.set(l.vendorId, v);
     }
+    for (const v of byVendor.values()) { const r = vehicleFor(v.loads, deliveryRules); v.vehicle = r.vehicle; v.loadKg = r.kg; }
     const { fees, unreachable } = await feesService.quote([...byVendor.values()], { state: destination.state, areaId: destination.areaId });
     if (unreachable.length) throw bad('CART_ISSUES', 'Some vendors cannot deliver to this address.', { issues: unreachable.map((id) => ({ kind: 'vendor', id, reason: `${byVendor.get(id).vendorName} cannot deliver to this address.` })) }, 409);
 
@@ -84,10 +107,10 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     const parts = [...byVendor.values()].map((v) => {
       const f = fees.get(v.vendorId);
       return {
-        vendorId: v.vendorId, vendorName: v.vendorName, subtotal: v.subtotal, deliveryFee: f.fee, distanceKm: f.distanceKm,
+        vendorId: v.vendorId, vendorName: v.vendorName, subtotal: v.subtotal, deliveryFee: f.fee, distanceKm: f.distanceKm, vehicle: f.vehicle, loadKg: v.loadKg,
         serviceCharge: customerServiceCharge(v.subtotal, feeRules), // added to what the customer pays
         commission: vendorCommission(v.subtotal, feeRules), // held back from what the vendor receives
-        items: v.lines,
+        items: v.lines.map(({ loads: _l, ...rest }) => rest),
         sla: estimateDelivery({ placedAt, distanceKm: f.distanceKm, zone: f.zone, lines: v.lines.length }, sla),
       };
     });
@@ -107,7 +130,7 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     deliveryFee: q.deliveryFee,
     total: q.total,
     vendorCount: q.parts.length,
-    delivery: { promisedBy: q.delivery.promisedBy, expectedAt: q.delivery.expectedAt, afterHours: q.delivery.afterHours },
+    delivery: { promisedBy: q.delivery.promisedBy, expectedAt: q.delivery.expectedAt, afterHours: q.delivery.afterHours, vehicles: [...new Set(q.parts.map((p) => p.vehicle))] },
   });
 
   // ---------- paying ----------
@@ -135,6 +158,7 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
         reference: payment.reference,
         callbackUrl: config.callbackUrl,
         metadata: { orderRef: order.publicRef, customerId: user.id },
+        cardOnly: leaseHooks ? await leaseHooks.isLeaseOrder(order.id) : false, // a lease deposit must be paid by card so the card can be kept
       });
       await ordersModel.setPaymentAuth(payment.id, { url: init.authorizationUrl, accessCode: init.accessCode });
       return { reference: payment.reference, authorizationUrl: init.authorizationUrl };
@@ -147,9 +171,13 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
 
   // Creates the order and starts the payment. The same key always gives back the same order, so a double click,
   // a refresh or a network retry never produces two orders or two charges.
-  async function checkout(user, { items, destination, idempotencyKey }) {
+  async function checkout(user, { items, destination, idempotencyKey, termsVersion, lease = null }) {
     if (!KEY.test(idempotencyKey ?? '')) throw bad('VALIDATION_ERROR', 'Missing or invalid Idempotency-Key.');
-    const q = await quote(user, { items, destination });
+    if (termsVersion !== TERMS_VERSION) {
+      throw bad('TERMS_REQUIRED', termsVersion ? 'Our Terms have been updated. Please reload the page and read them again before paying.' : 'Please read and accept the Purchase & Payment Terms before paying.', { required: TERMS_VERSION }, 400);
+    }
+    let q = await quote(user, { items, destination, forContract: Boolean(lease) });
+    if (lease) q = leasePricing(q, lease.plan);
 
     let order = await ordersModel.findByIdempotency(user.id, idempotencyKey);
     if (order) {
@@ -159,12 +187,13 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
         publicRef: `SL-${randomCode(8)}`,
         customerId: user.id,
         ship: { name: destination.name, phone: destination.phone, address: destination.line, state: destination.state, area: destination.areaId },
-        subtotal: q.subtotal, serviceCharge: q.serviceCharge, deliveryFee: q.deliveryFee, total: q.total, idempotencyKey,
-        vendorOrders: q.parts.map((p) => ({ vendorId: p.vendorId, subtotal: p.subtotal, serviceCharge: p.serviceCharge, commission: p.commission, deliveryFee: p.deliveryFee, distanceKm: p.distanceKm, items: p.items })),
+        subtotal: q.subtotal, serviceCharge: q.serviceCharge, deliveryFee: q.deliveryFee, total: q.total, idempotencyKey, termsVersion,
+        vendorOrders: q.parts.map((p) => ({ vendorId: p.vendorId, subtotal: p.subtotal, serviceCharge: p.serviceCharge, commission: p.commission, deliveryFee: p.deliveryFee, distanceKm: p.distanceKm, vehicle: p.vehicle, items: p.items })),
       });
       order = res.order;
       if (res.created) await ordersModel.addEvent({ orderId: order.id, actorType: 'customer', actorId: user.id, type: 'order_created' });
     }
+    if (lease && leaseHooks) await leaseHooks.ensurePlan({ order, request: lease.request, deal: lease.deal, plan: lease.plan, vendorId: q.parts[0].vendorId, termsVersion });
     if (order.status === 'paid') return { order: orderSummary(order), alreadyPaid: true };
     if (order.status === 'cancelled') throw bad('ORDER_CANCELLED', 'This order has expired. Please start a new checkout.', null, 409);
     return { order: orderSummary(order), payment: await ensurePayment(order, user) };
@@ -224,6 +253,7 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
       parts.push(await fullCtx(vo.id));
     }
     await notifier.notify('payment_confirmed', { order: await ordersModel.getById(order.id), parts, customer });
+    if (leaseHooks) { try { await leaseHooks.afterOrderPaid(order.id); } catch (err) { console.error(`[lease] could not start the plan: ${err.message}`); } }
     return { settled: true, order: await ordersModel.getById(order.id) };
   }
 
@@ -249,6 +279,7 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     const event = body?.event;
     const data = body?.data ?? {};
     if (!data.reference) return { ignored: true };
+    if (String(data.reference).startsWith('LP-') && leaseHooks) return leaseHooks.handleWebhook(event, data); // a monthly lease payment
     await ordersModel.recordWebhook(`${event}:${data.reference}`); // an audit trail; correctness comes from the atomic claim, not from this
     if (event === 'charge.success') {
       return handlePaymentResult({ reference: data.reference, status: data.status === 'success' ? 'success' : data.status, amountKobo: data.amount, currency: data.currency });
@@ -353,6 +384,7 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     subtotal: vo.subtotal,
     commission: vo.commission, // the platform fee held back
     earnings: vo.subtotal - vo.commission, // what the vendor receives for this order
+    vehicle: vo.vehicle, // 'bike' or 'car': the vendor packs for it and the rider is booked for it
     customer: { name: vo.order.shipName },
     deliverTo: { state: vo.order.shipState, stateName: stateName(vo.order.shipState), areaName: findArea(vo.order.shipState, vo.order.shipArea)?.name },
     paidAt: vo.order.paidAt,
@@ -381,6 +413,7 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     vendorEarnings: f.vo.subtotal - f.vo.commission,
     deliveryFee: f.vo.deliveryFee,
     distanceKm: f.vo.distanceKm,
+    vehicle: f.vo.vehicle,
     paidAt: f.order.paidAt,
     promisedBy: f.vo.promisedBy,
     acceptedAt: f.vo.accepted_at,
@@ -390,6 +423,7 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     completedAt: f.vo.completed_at,
     autoCompleted: f.vo.autoCompleted,
     refundNeeded: f.vo.refundNeeded,
+    logistics: { status: f.vo.logisticsStatus ?? 'none', amount: f.vo.logisticsAmount ?? 0, paidAt: f.vo.logisticsPaidAt ?? null },
     late: Boolean(f.vo.promisedBy) && new Date(f.vo.promisedBy) < now() && !['delivered', 'completed', 'rejected', 'cancelled'].includes(f.vo.status),
   });
 
@@ -413,6 +447,11 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
   }
 
   return {
+    setLeaseHooks: (h) => { leaseHooks = h; },
+    // What a lease deposit order would cost to start now (deposit + delivery), for the review page.
+    async leaseQuote(user, { items, destination, plan }) {
+      return publicQuote(leasePricing(await quote(user, { items, destination, forContract: true }), plan));
+    },
     quote,
     publicQuote,
     checkout,
@@ -458,6 +497,13 @@ export function createOrdersService({ productsModel, dealsModel, ordersModel, fe
     adminAct: (admin, voId, action, note) => {
       if (action === 'autoReceive') throw bad('NOT_FOUND', 'Not found.', null, 404);
       return act({ voId, action, actor: { type: 'admin', id: admin.id }, note });
+    },
+    // The admin paid the rider's company for this delivery. Recorded once, with who did it and an optional bank reference.
+    async markLogisticsPaid(admin, voId, note = null) {
+      if (!(await ordersModel.markLogisticsPaid(voId, now()))) throw bad('NOT_FOUND', 'Nothing owed to logistics on this order.', null, 404);
+      const f = await ordersModel.getVendorOrderFull(voId);
+      await ordersModel.addEvent({ orderId: f.order.id, voId, actorType: 'admin', actorId: admin.id, type: 'logistics_paid', note: note ?? `₦${Number(f.vo.logisticsAmount).toLocaleString('en-NG')}` });
+      return { ok: true };
     },
     async markRefunded(admin, voId) {
       if (!(await ordersModel.clearRefund(voId))) throw bad('NOT_FOUND', 'Nothing to mark.', null, 404);

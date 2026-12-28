@@ -5,7 +5,7 @@ import { subscriptionOkSql } from '../utils/subscription.js';
 export const partnersModel = {
   async vendors() {
     return query(
-      `SELECT v.company_name, v.vendor_type, v.service_types, a.state AS state, a.area_id AS area_id,
+      `SELECT v.company_name, v.vendor_type, u.role, v.service_types, a.state AS state, a.area_id AS area_id,
               (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.user_id AND p.status = 'active' AND p.in_stock = 1) AS products
        FROM vendor_profiles v
        JOIN users u ON u.id = v.user_id
@@ -20,7 +20,7 @@ export const partnersModel = {
        FROM installer_profiles i
        JOIN users u ON u.id = i.user_id
        LEFT JOIN addresses a ON a.user_id = u.id
-       WHERE i.verification_status = 'verified' AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+       WHERE u.role = 'installer' AND i.verification_status = 'verified' AND u.status = 'active' AND u.email_verified_at IS NOT NULL
        ORDER BY u.full_name LIMIT 1000`);
   },
 };

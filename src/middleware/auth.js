@@ -36,8 +36,11 @@ export async function authenticate(req, res, next) {
   }
 }
 
+// A solar company sells like a vendor and installs like an installer, so it passes both of those checks.
+const ALSO_ALLOWED = { vendor: ['solar_company'], installer: ['solar_company'] };
 export const requireRole = (...roles) => (req, res, next) => {
-  if (!req.user || !roles.includes(req.user.role)) {
+  const allowed = roles.flatMap((r) => [r, ...(ALSO_ALLOWED[r] ?? [])]);
+  if (!req.user || !allowed.includes(req.user.role)) {
     return next(new HttpError(403, 'FORBIDDEN', 'Your account type cannot do this.'));
   }
   next();

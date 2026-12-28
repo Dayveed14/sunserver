@@ -23,7 +23,7 @@ export const subscriptionsModel = {
     return toPayment(rows[0]);
   },
   async find(reference) {
-    const rows = await query('SELECT * FROM subscription_payments WHERE reference = ? LIMIT 1', [reference]);
+    const rows = await query('SELECT * FROM subscription_payments WHERE reference = ? LIMIT 1', [String(reference)]);
     return rows[0] ? toPayment(rows[0]) : null;
   },
   async setAuth(id, { url, accessCode }) {

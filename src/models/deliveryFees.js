@@ -22,7 +22,7 @@ export const deliveryFeesModel = {
   // Every vendor who has a location, so prices can be worked out again after the delivery rules change.
   async vendorLocations() {
     const rows = await query(
-      `SELECT a.user_id, a.state, a.area_id FROM addresses a JOIN users u ON u.id = a.user_id WHERE u.role = 'vendor'`
+      `SELECT a.user_id, a.state, a.area_id FROM addresses a JOIN users u ON u.id = a.user_id WHERE u.role IN ('vendor', 'solar_company')`
     );
     return rows.map((r) => ({ vendorId: Number(r.user_id), state: r.state, areaId: r.area_id }));
   },

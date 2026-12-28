@@ -156,3 +156,12 @@ describe('gifts, grace and reminders', () => {
     assert.deepEqual(sent.map(([t]) => t).filter((t) => t.startsWith('subscription_')), ['subscription_due', 'subscription_lapsed']);
   });
 });
+
+describe('paid-until has no fractional seconds', () => {
+  it('a payment at 10:00:00.700 extends to a whole second, so every database stores the same time', async () => {
+    const { extend } = await import('../src/utils/subscription.js');
+    const until = extend(null, 90, new Date('2026-12-28T10:00:00.700Z'));
+    assert.equal(until.getUTCMilliseconds(), 0);
+    assert.equal(until.toISOString(), '2027-03-28T10:00:00.000Z');
+  });
+});

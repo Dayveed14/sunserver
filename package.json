@@ -16,7 +16,15 @@
     "e2e:security": "node scripts/e2e-security.mjs",
     "check:env": "node scripts/check-env.mjs",
     "db:backup": "node scripts/db-backup.mjs",
-    "db:restore": "node scripts/db-restore.mjs"
+    "db:restore": "node scripts/db-restore.mjs",
+    "seed:catalog": "node scripts/seed-catalog.mjs",
+    "audit:ci": "npm audit --audit-level=high",
+    "e2e:lease": "node scripts/e2e-lease.mjs",
+    "e2e:contracts": "node scripts/e2e-contracts.mjs",
+    "stress": "node scripts/stress.mjs",
+    "e2e:idor": "node scripts/e2e-idor.mjs",
+    "load": "node scripts/load.mjs",
+    "db:preflight": "node scripts/tidb-preflight.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -27,8 +35,7 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mysql2": "^3.11.5",
-    "resend": "^4.0.1",
-    "zod": "^3.24.1"
+    "mysql2": "^3.27.0",
+    "zod": "^4.6.7"
   }
 }

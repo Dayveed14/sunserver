@@ -13,6 +13,7 @@ router.get('/stats', c.stats);
 router.get('/', c.list);
 router.get('/ref/:ref/events', c.timeline);
 router.post('/:id/refunded', orderActionLimiter, c.markRefunded);
+router.post('/:id/logistics-paid', orderActionLimiter, validate(noteSchema), c.markLogisticsPaid);
 router.post('/:id/:action', orderActionLimiter, validate(noteSchema), c.act);
 
 export default router;

@@ -1,6 +1,7 @@
 import { HttpError } from '../lib/httpError.js';
 import { CORE_CATEGORIES, isCategory } from '../utils/productCategories.js';
 import { SLA_RULES, estimateDelivery } from '../utils/sla.js';
+import { DELIVERY_RULES, vehicleFor } from '../utils/delivery.js';
 import { findArea, stateName } from '../utils/areas.js';
 import { leaseOptions } from '../utils/lease.js';
 import { dealSpecs, isSystemDeal, plansOffered } from '../utils/matching.js';
@@ -8,7 +9,8 @@ import { publicDeal, publicProduct } from './offers.service.js';
 
 
 // The public shop. Customers only see vendors in the state they are shopping for: there is no interstate delivery.
-export function createShopService({ productsModel, dealsModel, feesService, config, sla = SLA_RULES, now = () => new Date() }) {
+export function createShopService({ productsModel, dealsModel, feesService, config, sla = SLA_RULES, deliveryRules = DELIVERY_RULES, now = () => new Date(), rules = null }) {
+  const shown = (d) => plansOffered(d).filter((p) => p !== 'eaas' && (!rules || (p === 'lease' ? Number(rules.leaseEnabled) === 1 : p === 'rent' ? Number(rules.rentEnabled) === 1 : true)));
   const opt = { requireVerified: config.requireVerified };
 
   const needState = (state) => {
@@ -17,7 +19,7 @@ export function createShopService({ productsModel, dealsModel, feesService, conf
   };
 
   // What the shopper sees about a vendor: where they are (area only, never the street) and the way there.
-  async function withDelivery(vendor, base, dest) {
+  async function withDelivery(vendor, base, dest, loads = []) {
     const vendorArea = findArea(vendor.state, vendor.areaId);
     const out = { ...base, vendor: { ...base.vendor, stateName: stateName(vendor.state), areaName: vendorArea?.name ?? null } };
     if (!dest) return { ...out, delivery: null };
@@ -26,7 +28,7 @@ export function createShopService({ productsModel, dealsModel, feesService, conf
     if (vendor.state !== dest.state) {
       return { ...out, delivery: { available: false, reason: `${base.vendor.name} is in ${stateName(vendor.state)} and does not deliver to ${stateName(dest.state)}.` } };
     }
-    const { fees, unreachable } = await feesService.quote([{ vendorId: vendor.vendorId, state: vendor.state, areaId: vendor.areaId }], dest);
+    const { fees, unreachable } = await feesService.quote([{ vendorId: vendor.vendorId, state: vendor.state, areaId: vendor.areaId, vehicle: vehicleFor(loads, deliveryRules).vehicle }], dest);
     if (unreachable.length) return { ...out, delivery: { available: false, reason: 'This vendor cannot deliver to that area.' } };
     const f = fees.get(vendor.vendorId);
     const eta = estimateDelivery({ placedAt: now(), distanceKm: f.distanceKm, zone: f.zone, lines: 1 }, sla);
@@ -36,6 +38,7 @@ export function createShopService({ productsModel, dealsModel, feesService, conf
         available: true,
         distanceKm: Math.round(f.distanceKm),
         fee: f.fee,
+        vehicle: f.vehicle,
         toArea: target.name,
         promisedBy: eta.promisedBy,
         afterHours: eta.afterHours,
@@ -72,7 +75,7 @@ export function createShopService({ productsModel, dealsModel, feesService, conf
         state,
         stateName: stateName(state),
         deals: usable.map((d) => ({
-          ...publicDeal(d), specs: dealSpecs(d.items), plans: plansOffered(d).filter((p) => p !== 'eaas'), buyPrice: d.buyPrice,
+          ...publicDeal(d), specs: dealSpecs(d.items), plans: shown(d), buyPrice: d.buyPrice,
           vendor: { ...publicDeal(d).vendor, areaName: findArea(d.vendorState, d.vendorArea)?.name ?? null },
         })),
       };
@@ -121,16 +124,16 @@ export function createShopService({ productsModel, dealsModel, feesService, conf
     async productPage(id, dest) {
       const p = await productsModel.findPublic(id, opt);
       if (!p || !hasLocation(p)) throw new HttpError(404, 'NOT_FOUND', 'Product not found.');
-      return withDelivery(vendorOf(p), { product: publicProduct(p), vendor: publicProduct(p).vendor }, dest).then(({ product, vendor, delivery }) => ({ product: { ...product, vendor }, delivery }));
+      return withDelivery(vendorOf(p), { product: publicProduct(p), vendor: publicProduct(p).vendor }, dest, [{ category: p.category, qty: 1 }]).then(({ product, vendor, delivery }) => ({ product: { ...product, vendor }, delivery }));
     },
 
     async dealPage(id, dest) {
       const d = await dealsModel.findActive(id, opt);
       if (!d || !hasLocation(d) || d.items.some((i) => i.productStatus === 'archived')) throw new HttpError(404, 'NOT_FOUND', 'Deal not found.');
       const pub = publicDeal(d);
-      const lease = d.buyPrice != null && d.leaseTerms ? leaseOptions(d.buyPrice, d.leaseTerms) : null;
-      const r = await withDelivery(vendorOf(d), { deal: pub, vendor: pub.vendor }, dest);
-      return { deal: { ...pub, vendor: r.vendor, specs: dealSpecs(d.items), plans: plansOffered(d).filter((p) => p !== 'eaas'), buyPrice: d.buyPrice, lease }, delivery: r.delivery };
+      const lease = d.buyPrice != null && d.leaseTerms && shown(d).includes('lease') ? leaseOptions(d.buyPrice, d.leaseTerms) : null;
+      const r = await withDelivery(vendorOf(d), { deal: pub, vendor: pub.vendor }, dest, d.items.map((i) => ({ category: i.category, qty: i.qty })));
+      return { deal: { ...pub, vendor: r.vendor, specs: dealSpecs(d.items), plans: shown(d), buyPrice: d.buyPrice, lease }, delivery: r.delivery };
     },
   };
 }
